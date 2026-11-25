@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: Open Energy Transition gGmbH
+#
+# SPDX-License-Identifier: CC0-1.0
+#
+# Value of grid data (voi/README.md): model and study configuration.
+#
+# Layered on top of the light-data dispatch setup, so only the tutorial data bundles
+# and the 2013 Zambia ERA5 cutout are needed:
+#
+#   snakemake -j 8 voi_all --configfile config.zm.tutorial.yaml \
+#       test/config.zm.dispatch.yaml voi/config.voi.yaml
+
+run:
+  name: "voi"
+  shared_cutouts: true
+
+custom_rules: ["voi/voi.smk"]
+
+enable:
+  # the model's grid is a pinned OSM extract (Geofabrik zambia-latest, 3 Nov 2026), see
+  # voi/data/osm_model_grid and rule voi_osm_model_grid
+  download_osm_data: false
+
+scenario:
+  simpl: [""]
+  ll: ["copt"]          # lines extendable at cost; existing capacity = lower bound
+  clusters: [132]       # all buses kept after simplification (no clustering)
+  opts: [6h]
+
+snapshots:
+  start: "2013-01-01"
+  end: "2014-01-01"
+  inclusive: "left"
+
+load_options:
+  source: gegis
+  weather_year: 2013
+  prediction_year: 2030
+  # 0.74 rescales GEGIS 2030 to ~14.4 TWh (today's demand, see the dispatch config);
+  # x 41.9/14.4 brings it to the IRP 2030 demand of ~41.9 TWh.
+  scale: 2.15
+  zambia_demand_distribution: true
+
+electricity:
+  extendable_carriers:
+    Generator: [solar, onwind, OCGT]
+    StorageUnit: []
+    Store: [battery]
+    Link: []
+  powerplants_filter: (DateOut >= 2030 or DateOut != DateOut) and (DateIn <= 2030 or DateIn != DateIn)
+
+data:
+  custom-powerplants:
+    version: v6   # IRP + proposed plants (capacity-expansion inventory)
+
+costs:
+  year: 2030
+
+clustering:
+  simplify_network:
+    exclude_carriers: []
+    remove_stubs: false   # keep radial lines: they carry most of the OSM gaps
+
+# the VoI rules solve with this solver preset (configs/solving.default.yaml) and
+# load-shedding price; they use transport flows and their own thread counts (below)
+solving:
+  options:
+    load_shedding: 100   # EUR/kWh -> 1e5 EUR/MWh
+  solver:
+    name: gurobi
+    options: gurobi-default
+
+voi:
+  # OSM snapshots in voi/data/osm_history; the last one is the reference ("today")
+  osm_dates: ["2014-01-01", "2016-01-01", "2018-01-01", "2020-01-01", "2022-01-01", "2024-01-01", "2026-07-01"]
+  # grids the developer forecasts with
+  study_dates: ["2018-01-01", "2020-01-01", "2022-01-01", "2024-01-01"]
+  plant_MW: 200
+  # solver threads per job
+  threads_truth: 8
+  threads_developer: 4
