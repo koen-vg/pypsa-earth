@@ -138,12 +138,12 @@ in `networks/voi`, `resources/voi`), then runs the rules in [`voi.smk`](voi.smk)
 | `voi_osm_model_grid` | the pinned OSM extract, in place of `download_osm_data` | seconds |
 | main workflow, up to `prepare_network` | `networks/voi/elec_s_132_ec_lcopt_6h.nc` | minutes plus downloads, ≈ 6 GB |
 | `voi_masks` | `results/voi/masks/osm_<date>.csv` | ≈ 1 min |
-| `voi_truth` | `results/voi/truth.nc`: the 2030 plan | one LP (≈ 4.9 M rows, 2.3 M columns): ≈ 15–30 min on 8 threads, ≈ 13 GB |
-| `voi_developer` (660 jobs) | `results/voi/developer/<grid>/<node>.json` | each ≈ 6–15 min (rarely up to an hour) on 4 threads, ≈ 8 GB |
+| `voi_truth` | `results/voi/truth.nc`: the 2030 plan | one LP (≈ 4.9 M rows, 2.3 M columns): ≈ 15–20 min on 8 threads, ≈ 8 GB |
+| `voi_developer` (660 jobs) | `results/voi/developer/<grid>/<node>.json` | each ≈ 2–6 min on 4 threads, ≈ 6 GB |
 | `voi_figure_data`, `voi_all` | `voi/figure_data/`, `voi/figures/` | ≈ 1 min |
 
 The developer runs dominate: 132 sites × 5 grid versions = 660 independent dispatch
-problems, in total roughly 130 job-hours (≈ 500 core-hours). They are meant to run in parallel, for example on a cluster
+problems, in total roughly 30 job-hours (≈ 120 core-hours). They are meant to run in parallel, for example on a cluster
 through a Snakemake profile; `threads` and `resources: mem_mb` are set on each rule.
 A run can also be split up: `results/voi/developer/osm_2018-01-01/<node>.json` builds a
 single run, and Snakemake skips runs that are already done.
@@ -209,9 +209,11 @@ network the published results were computed with. Every solve must end with an o
 termination (`voi_lib.solve` raises otherwise; note that linopy reports Gurobi's
 *sub-optimal* termination as status `ok`). The solves are barrier runs without crossover,
 so results depend slightly on hardware and thread count: rerunning a developer case on
-another machine moves a site's curtailment by REPRO_NOTE. The 2030 plan is degenerate
-(several plans cost the same to within solver tolerance), which is the main source of
-such differences.
+another machine moves a site's curtailment by up to about 0.2 percentage points (15 sample
+cases rerun with 8 instead of 4 threads on different hardware). That is for a fixed 2030
+plan. The plan itself is close to degenerate (quite different line build-outs cost nearly
+the same), so re-solving it elsewhere can shift individual sites by several percentage
+points, while the averages shown in the figures move far less.
 
 ## Caveats
 
