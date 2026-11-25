@@ -1,0 +1,30 @@
+line,corridor,v_nom,x0,y0,x1,y1,length_km
+97,Kariba North Bank - Kafue West,330.0,28.7588,-16.5184,28.1525,-15.7444,134.7
+80,Pensulo - Mpika - Kasama,330.0,30.4377,-13.0328,31.4147,-11.864,189.6
+167,Pensulo - Mpika - Kasama,330.0,31.4147,-11.864,31.1577,-10.2202,202.1
+81,Pensulo - Msoro - Chipata West,330.0,31.0802,-13.3294,31.0226,-13.3362,7.1
+82,Pensulo - Msoro - Chipata West,330.0,31.0802,-13.3294,30.4377,-13.0328,92.7
+76,Pensulo - Msoro - Chipata West,330.0,31.0802,-13.3294,31.9093,-13.6659,117.5
+108,Pensulo - Msoro - Chipata West,330.0,31.9093,-13.6659,32.5594,-13.6511,75.7
+77,Lumwana - Kalumbila,330.0,25.2941,-12.2914,25.8678,-12.2515,67.0
+135,Itezhi-Tezhi - Mumbwa,220.0,26.0233,-15.7695,27.0151,-15.0668,147.9
+134,Mumbwa - Lusaka West,330.0,27.0161,-15.0658,28.1767,-15.3961,138.6
+75,Mumbwa - Kalumbila,330.0,27.0161,-15.0658,25.2941,-12.2914,407.5
+158,Maamba - Muzuma,330.0,27.1895,-17.3463,27.0271,-16.9784,48.1
+119,North-Western Province 132 kV (Lumwana - Mwinilunga),132.0,25.8668,-12.2525,24.4248,-11.714,237.8
+172,"North-Western Province 132 kV (Mufumbwe, Kabompo, Zambezi, Chavuma, Lukulu)",132.0,25.8668,-12.2525,25.0433,-13.1487,172.7
+124,"North-Western Province 132 kV (Mufumbwe, Kabompo, Zambezi, Chavuma, Lukulu)",132.0,25.0433,-13.1487,24.1956,-13.5836,124.1
+125,"North-Western Province 132 kV (Mufumbwe, Kabompo, Zambezi, Chavuma, Lukulu)",132.0,24.1956,-13.5836,23.6639,-13.8782,70.4
+160,"North-Western Province 132 kV (Mufumbwe, Kabompo, Zambezi, Chavuma, Lukulu)",132.0,23.6639,-13.8782,23.1193,-13.5437,74.6
+153,"North-Western Province 132 kV (Mufumbwe, Kabompo, Zambezi, Chavuma, Lukulu)",132.0,23.1193,-13.5437,22.7353,-13.0645,79.2
+161,"North-Western Province 132 kV (Mufumbwe, Kabompo, Zambezi, Chavuma, Lukulu)",132.0,23.6639,-13.8782,23.2533,-14.3687,82.0
+0,Kafue - Muzuma - Victoria Falls upgrade 220 -> 330 kV,330.0,28.1525,-15.7444,27.0271,-16.9784,192.2
+42,Kafue - Muzuma - Victoria Falls upgrade 220 -> 330 kV,330.0,27.0271,-16.9784,25.9145,-17.9046,164.9
+193,Leopards Hill - Rufunsa - Luangwa,132.0,29.664,-15.0901,28.5161,-15.4702,145.8
+194,Leopards Hill - Rufunsa - Luangwa,132.0,29.664,-15.0901,30.2153,-15.185,71.0
+175,Chipata West - Lundazi - Chama,132.0,33.1706,-11.2264,32.5584,-13.6521,311.6
+139,Kabwe - Pensulo II,330.0,28.5722,-14.5945,30.4377,-13.0328,307.7
+192,Kabwe - Pensulo II,330.0,30.4377,-13.0328,28.5722,-14.5945,307.7
+47,Copperbelt - Kansanshi - Lumwana,330.0,27.9826,-12.6003,26.4056,-12.0985,201.3
+78,Copperbelt - Kansanshi - Lumwana,330.0,26.4056,-12.0985,25.8678,-12.2515,73.5
+37,Copperbelt - Kansanshi - Lumwana,330.0,25.8678,-12.2515,26.4056,-12.0985,73.5
