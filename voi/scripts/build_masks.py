@@ -6,7 +6,8 @@ Measure, for every line of elec.nc, what OSM showed of it at past dates.
 
 Input: OSM snapshots (voi/data/osm_history/<date>.json.gz: power lines with
 tags and geometry as mapped on that date) and the hand-researched
-commissioning dates of lines built since 2014 (voi/data/line_build_dates.csv).
+commissioning dates of lines built since 2014 (voi/data/line_build_dates.csv,
+with routes through the substations in voi/data/substations.csv).
 
 Matching is geometric, because OSM way ids churn when ways are split or
 redrawn. At date d a model line is
@@ -37,6 +38,7 @@ Output per date (results/<run>/masks/osm_<date>.csv), one row per elec.nc line:
 """
 
 import geopandas as gpd
+import networkx as nx
 import numpy as np
 import pandas as pd
 import pypsa
@@ -44,6 +46,7 @@ import voi_lib as V
 
 CRS = 32735  # UTM 35S
 BUFFER = 500.0  # m
+MAX_KM = 3.0  # a substation in substations.csv to its elec.nc bus
 
 
 def match_snapshot(lines: gpd.GeoDataFrame, hist: gpd.GeoDataFrame) -> pd.DataFrame:
@@ -78,51 +81,73 @@ def match_snapshot(lines: gpd.GeoDataFrame, hist: gpd.GeoDataFrame) -> pd.DataFr
     return df.reindex(lines.index).fillna({"coverage": 0.0, "scale": 0.0})
 
 
-def read_build_dates(path) -> pd.DataFrame:
-    """Dated changes to the grid, one row per model line (undated rows are skipped)."""
-    b = pd.read_csv(path, dtype={"lines": str})
-    b = b[b.in_service.str.match(r"^\d{4}-\d{2}$")]
-    return (
-        b.assign(line=b.lines.str.split(";"))
-        .explode("line")
-        .assign(in_service=lambda x: pd.to_datetime(x.in_service))[
-            ["line", "corridor", "role", "in_service"]
-        ]
-    )
+def route_lines(n_elec: pypsa.Network, route: str, kv: float, substations) -> tuple:
+    """
+    elec.nc lines of a route such as "Pensulo > Mpika > Kasama" (";" separates
+    branches), and the route's length [km].
+
+    Each substation is placed on the nearest elec.nc bus of voltage `kv`
+    (within MAX_KM). Each leg follows the shortest path at that voltage, and
+    all parallel lines along the path belong to the route.
+    """
+    L, B = n_elec.lines, n_elec.buses
+    at_v = L[L.bus0.map(B.v_nom) == kv]
+    G = nx.Graph()
+    for b0, b1, km in zip(at_v.bus0, at_v.bus1, at_v.length):
+        if not G.has_edge(b0, b1) or G[b0][b1]["km"] > km:
+            G.add_edge(b0, b1, km=km)
+    buses = B.loc[list(G.nodes)]
+
+    def bus(name):
+        if name not in substations.index:
+            raise ValueError(f"{name!r} is not in substations.csv")
+        lon, lat = substations.loc[name, ["lon", "lat"]]
+        km = 111.0 * np.hypot((buses.x - lon) * np.cos(np.radians(lat)), buses.y - lat)
+        if km.min() > MAX_KM:
+            raise ValueError(f"no {kv:.0f} kV bus within {MAX_KM} km of {name}")
+        return km.idxmin()
+
+    hops = set()
+    for leg in route.split(";"):
+        stops = [bus(x.strip()) for x in leg.split(">")]
+        for u, v in zip(stops, stops[1:]):
+            path = nx.shortest_path(G, u, v, weight="km")
+            hops |= {frozenset(h) for h in zip(path, path[1:])}
+    lines = at_v.index[[frozenset(h) in hops for h in zip(at_v.bus0, at_v.bus1)]]
+    return list(lines), sum(G.edges[tuple(h)]["km"] for h in hops)
 
 
-def check_build_date_lines(n_elec: pypsa.Network, path):
+def read_build_dates(n_elec: pypsa.Network, path, substations_path) -> pd.DataFrame:
     """
-    line_build_dates.csv refers to elec.nc lines by id. Ids are only stable for
-    the same OSM input (voi/data/osm_model_grid), so check that each id still
-    is the line it was assigned to (endpoints within 2 km, length within 2 %).
+    Dated changes to the grid (line_build_dates.csv), one row per elec.nc line.
+
+    Each route is resolved to elec.nc lines (route_lines). Its length must be
+    within 5 % of the recorded `length_km`, which catches a route that takes a
+    wrong path or a substation that moved to another bus. Undated rows
+    (pre-2014) are checked as well, but not returned.
     """
-    ref = pd.read_csv(path, dtype={"line": str}).set_index("line")
-    L, b = n_elec.lines, n_elec.buses
-    bad = []
-    for line, r in ref.iterrows():
-        if line not in L.index:
-            bad.append(f"{line}: not in elec.nc")
+    substations = pd.read_csv(substations_path, index_col="name")
+    b = pd.read_csv(path)
+    rows, bad = [], []
+    for r in b.itertuples():
+        try:
+            lines, km = route_lines(n_elec, r.route, r.kv, substations)
+        except (ValueError, nx.NetworkXException) as e:
+            bad.append(f"{r.route}: {e}")
             continue
-        ends = np.array(
-            [
-                [b.x[L.bus0[line]], b.y[L.bus0[line]]],
-                [b.x[L.bus1[line]], b.y[L.bus1[line]]],
-            ]
-        )
-        want = np.array([[r.x0, r.y0], [r.x1, r.y1]])
-        km = 111.0 * min(np.abs(ends - want).max(), np.abs(ends[::-1] - want).max())
-        if km > 2.0 or abs(L.length[line] / r.length_km - 1) > 0.02:
+        if abs(km / r.length_km - 1) > 0.05:
             bad.append(
-                f"{line} ({r.corridor}): endpoints off by {km:.1f} km, length {L.length[line]:.0f} "
-                f"vs {r.length_km:.0f} km"
+                f"{r.route}: {km:.0f} km in elec.nc, {r.length_km:.0f} km recorded"
             )
+        rows += [(line, r.route, r.role, r.in_service) for line in lines]
     if bad:
         raise ValueError(
-            "line_build_dates.csv refers to elec.nc lines that have changed. Was the model built "
-            "from a different OSM extract? Re-assign the line ids by hand (see voi/README.md).\n  "
-            + "\n  ".join(bad)
+            "line_build_dates.csv: routes do not resolve on this elec.nc (see voi/README.md)"
+            "\n  " + "\n  ".join(bad)
         )
+    out = pd.DataFrame(rows, columns=["line", "route", "role", "in_service"])
+    out = out[out.in_service.str.match(r"^\d{4}-\d{2}$")]
+    return out.assign(in_service=pd.to_datetime(out.in_service))
 
 
 def build_masks(
@@ -163,12 +188,11 @@ def build_masks(
 if __name__ == "__main__":
     sm = snakemake  # noqa: F821
     n_elec = pypsa.Network(sm.input.elec)
-    check_build_date_lines(n_elec, sm.input.build_date_lines)
     dates = sm.params.dates
     masks = build_masks(
         n_elec,
         dict(zip(dates, sm.input.snapshots)),
-        read_build_dates(sm.input.build_dates),
+        read_build_dates(n_elec, sm.input.build_dates, sm.input.substations),
         sm.params.v_min_kV,
     )
     for date, out in zip(dates, sm.output.masks):

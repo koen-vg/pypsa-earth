@@ -62,7 +62,7 @@ rule voi_masks:
         elec="networks/" + RDIR + "elec.nc",
         snapshots=expand("voi/data/osm_history/{date}.json.gz", date=VOI_DATES),
         build_dates="voi/data/line_build_dates.csv",
-        build_date_lines="voi/data/line_build_dates_lines.csv",
+        substations="voi/data/substations.csv",
     params:
         dates=VOI_DATES,
         v_min_kV=VOI_V_MIN_KV,

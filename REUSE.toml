@@ -80,7 +80,7 @@ SPDX-FileCopyrightText = "The PyPSA-Earth and PyPSA-Eur Authors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
 [[annotations]]
-path = ["voi/data/osm_model_grid/**", "voi/data/osm_history/**", "voi/figure_data/osm_snapshot_lines.geojson", "voi/figure_data/model_lines.geojson"]
+path = ["voi/data/osm_model_grid/**", "voi/data/osm_history/**", "voi/data/substations.csv", "voi/figure_data/osm_snapshot_lines.geojson", "voi/figure_data/model_lines.geojson"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "OpenStreetMap contributors"
 SPDX-License-Identifier = "ODbL-1.0"

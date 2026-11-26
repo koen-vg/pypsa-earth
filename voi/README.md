@@ -94,7 +94,7 @@ voi/
 │   ├── osm_model_grid/        pinned OSM extract the model grid is built from
 │   ├── osm_history/           pinned OSM snapshots, 2014 - Jul 2026
 │   ├── line_build_dates.csv   hand-researched commissioning dates (manual)
-│   └── line_build_dates_lines.csv  fingerprint of the model lines those dates refer to
+│   └── substations.csv        the substations their routes run through (from OSM)
 ├── figure_data/               the results behind the figures (CSV, GeoJSON)
 └── figures/                   the three figures (PNG, SVG)
 ```
@@ -165,8 +165,7 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
   PyPSA-Earth's `download_osm_data` for Zambia, from Geofabrik's `zambia-latest.osm.pbf`
   as downloaded on 3 November 2026 (md5 `fdf6c58165cdd5773622e2cd1c8ba6aa`).
   `config.voi.yaml` disables `download_osm_data`, and the rule `voi_osm_model_grid`
-  unpacks this extract instead. Line ids in `elec.nc`, which the build dates refer to,
-  depend on it.
+  unpacks this extract instead.
 * **The OSM snapshots** ([`data/osm_history`](data/osm_history)): 2014–2020 come from
   Overpass API attic queries, 2022–2026 from the ohsome full-history API (Overpass timed out
   for those dates); [`scripts/fetch_osm_history.py`](scripts/fetch_osm_history.py) shows
@@ -183,11 +182,21 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
 ### Line build dates
 
 [`data/line_build_dates.csv`](data/line_build_dates.csv) is the one piece of manual work.
-It lists the major lines built or upgraded since 2014. Each row has the corridor, its model
-line ids (`lines`, `;`-separated ids of `elec.nc` lines), voltage, date in service
-(`YYYY-MM`), our confidence in that date, the kind of change (`role`), notes and a source.
-Sources are ZESCO's integrated reports (2015–2017, 2022), lender and press reports.
-Dates were assigned to model lines by matching corridor endpoints by hand.
+It lists the major lines built or upgraded since 2014. Each row has the line's `route`,
+its voltage today (`kv`), the route's length in the model grid (`length_km`), the date in
+service (`YYYY-MM`), our confidence in that date, the kind of change (`role`), notes and a
+source. Sources are ZESCO's integrated reports (2015–2017, 2022), lender and press reports.
+
+A route names the substations a line runs through, as in `Pensulo > Mpika > Kasama`;
+`;` separates the legs of a branched route. The substations are in
+[`data/substations.csv`](data/substations.csv), under the names the sources use, with their
+OSM name (`osm_name`) and position. `build_masks.py` places each substation on the nearest
+`elec.nc` bus of the route's voltage (within 3 km), follows the shortest path at that
+voltage between consecutive substations, and dates every line along it, parallel lines
+included. If a route's length differs from `length_km` by more than 5 % (a wrong path, or a
+substation that ended up on another bus), or a substation has no bus nearby, `voi_masks`
+stops with an error. Routes do not depend on line or bus ids, so they carry over to a newer
+OSM extract as long as the substations and lines are still there.
 
 How the dates are used (`build_masks.py`):
 
@@ -196,7 +205,8 @@ How the dates are used (`build_masks.py`):
   220 → 330 kV upgrade of Kafue – Muzuma – Victoria Falls (2017), and the second
   Kabwe – Pensulo circuit (2024).
 * The "not built yet" share in `osm_maps` counts only `role = new line`.
-* Rows without a `YYYY-MM` date (`pre-2014`) are documentation only.
+* Rows without a `YYYY-MM` date (`pre-2014`) are documentation only (their routes are
+  still checked).
 * Undated lines (all 66/88 kV lines and smaller 132 kV lines) are assumed to have existed
   before 2014.
 
@@ -204,14 +214,6 @@ Caveats: the date of Pensulo – Msoro – Chipata West is uncertain (sources co
 2015 and 2016), and the completion of Leopards Hill – Rufunsa – Luangwa is assumed to be
 the end of 2019. The second Kabwe – Pensulo circuit is never visible as missing, because
 both model lines match the single older way.
-
-**If the model grid changes** (for example with a newer OSM extract), line ids change and
-the dates would silently land on the wrong lines. To prevent this,
-[`data/line_build_dates_lines.csv`](data/line_build_dates_lines.csv) records the endpoints,
-voltage and length of every line id the dates refer to, and `voi_masks` stops with an error
-if `elec.nc` no longer matches. To update, re-assign the ids in `line_build_dates.csv` (the
-corridor names and endpoints say which lines are meant) and regenerate the fingerprint file
-from the new `elec.nc`.
 
 ### Reproducibility
 
