@@ -7,7 +7,6 @@ voi/figure_data/ (small CSV and GeoJSON files, described in voi/README.md).
 Geometries are simplified to 0.005 degrees (~500 m), invisible at figure size.
 """
 
-import gzip
 import json
 from pathlib import Path
 
@@ -16,8 +15,6 @@ import numpy as np
 import pandas as pd
 import pypsa
 import voi_lib as V
-from shapely import wkt
-from shapely.geometry import LineString
 
 SIMPLIFY = 0.005  # degrees
 BREAK_EVEN = np.round(np.arange(0.0, 0.4001, 0.0005), 4)  # break-even curtailment C
@@ -30,23 +27,64 @@ def collect(paths) -> pd.DataFrame:
     )
 
 
-def osm_snapshot_lines(snapshots: dict, zm) -> gpd.GeoDataFrame:
-    """OSM lines >= 35 kV with a voltage tag (the ones the model can use) per snapshot."""
+# ---------------------------------------------------------------------------
+# Developer case
+# ---------------------------------------------------------------------------
+
+
+def curtailment_table(c: pd.DataFrame, study: list, today: str) -> pd.DataFrame:
+    """Long table: forecast curtailment per site and grid date, and its error."""
+    true = c["today"]
+    rows = [
+        pd.DataFrame(
+            {
+                "node": c.index,
+                "grid_date": d,
+                "curtailment_pct": 100 * c[f"osm_{d}"],
+                "error_pp": 100 * (c[f"osm_{d}"] - true),
+            }
+        )
+        for d in study
+    ]
+    rows.append(
+        pd.DataFrame(
+            {
+                "node": c.index,
+                "grid_date": today,
+                "curtailment_pct": 100 * true,
+                "error_pp": 0.0,
+            }
+        )
+    )
+    return pd.concat(rows)
+
+
+def regret_curve(forecast: pd.Series, true: pd.Series, C: np.ndarray) -> np.ndarray:
+    """
+    Go / no-go regret, averaged over all candidate sites, at each break-even
+    curtailment C [% of a plant's potential revenue]. A site is built if its
+    forecast curtailment is at most C; a wrong decision costs |C - true curtailment|.
+    """
+    t = true.values[None]  # sites along axis 1, break-even values along axis 0
+    f = forecast.reindex(true.index).values[None]
+    C = C[:, None]
+    wrong = (t <= C) != (f <= C)
+    return 100 * (np.abs(C - t) * wrong).mean(1)
+
+
+# ---------------------------------------------------------------------------
+# Maps
+# ---------------------------------------------------------------------------
+
+
+def osm_snapshot_lines(snapshots: dict, zm, v_min_kV: float) -> gpd.GeoDataFrame:
+    """The OSM lines the model can use (voltage tag >= v_min_kV), per snapshot."""
     frames = []
     for date, path in snapshots.items():
-        rows = []
-        for e in json.loads(gzip.decompress(open(path, "rb").read()))["elements"]:
-            try:
-                v = float(str(e.get("tags", {}).get("voltage")).split(";")[0]) / 1e3
-            except ValueError:
-                continue
-            if v >= 35 and len(e.get("geometry", [])) > 1:
-                rows.append(
-                    (v, LineString([(p["lon"], p["lat"]) for p in e["geometry"]]))
-                )
+        w = V.load_snapshot(path, v_min_kV)
         g = gpd.GeoDataFrame(
-            {"date": date, "voltage_kV": [r[0] for r in rows]},
-            geometry=[r[1] for r in rows],
+            {"date": date, "voltage_kV": w.v.values},
+            geometry=w.geometry.values,
             crs=4326,
         ).clip(zm)
         g["geometry"] = g.simplify(SIMPLIFY)
@@ -75,14 +113,22 @@ def grid_share(masks: dict, km: pd.Series) -> pd.DataFrame:
     return s
 
 
-def regret_curve(fc: pd.Series, ct: pd.Series, c: np.ndarray) -> np.ndarray:
-    """
-    Go / no-go regret, averaged over all candidate sites, at each break-even
-    curtailment C [% of a plant's potential revenue]. A site is built if its
-    forecast curtailment is at most C; a wrong decision costs |C - true curtailment|.
-    """
-    a, b, h = ct.values[None], fc.reindex(ct.index).values[None], c[:, None]
-    return 100 * (np.abs(h - a) * ((a <= h) != (b <= h))).mean(1)
+def model_lines(n_elec: pypsa.Network, masks: dict, study: list) -> gpd.GeoDataFrame:
+    """Lines of elec.nc, with whether a data user knew each one at each study date."""
+    L = V.elec_lines(n_elec)
+    lines = gpd.GeoDataFrame(
+        {
+            "line": L.index,
+            "v_nom_kV": L.v_nom.values,
+            "length_km": L.length_km.round(2).values,
+        },
+        geometry=L.geometry.simplify(SIMPLIFY).values,
+        crs=4326,
+    )
+    # existing but unmapped lines are unknown
+    for d in study:
+        lines[f"known_{d}"] = ~masks[d].missing.reindex(L.index).astype(bool).values
+    return lines
 
 
 if __name__ == "__main__":
@@ -90,37 +136,15 @@ if __name__ == "__main__":
     out = {k: Path(v) for k, v in sm.output.items()}
     dates, study = list(sm.params.osm_dates), list(sm.params.study_dates)
     today = dates[-1]
+    v_min_kV = sm.params.v_min_kV
 
     # developer case: true (today's grid) and forecast curtailment per site
     runs = collect(sm.input.runs)
-    runs.to_csv(sm.output.runs, index=False)
+    runs.to_csv(out["runs"], index=False)
     c = runs.pivot(index="node", columns="grid", values="curtailment")
-    true = c["today"]
-    rows = [
-        pd.DataFrame(
-            {
-                "node": c.index,
-                "grid_date": d,
-                "curtailment_pct": 100 * c[f"osm_{d}"],
-                "error_pp": 100 * (c[f"osm_{d}"] - true),
-            }
-        )
-        for d in study
-    ]
-    rows.append(
-        pd.DataFrame(
-            {
-                "node": c.index,
-                "grid_date": today,
-                "curtailment_pct": 100 * true,
-                "error_pp": 0.0,
-            }
-        )
-    )
-    pd.concat(rows).to_csv(out["curtailment"], index=False)
-
+    curtailment_table(c, study, today).to_csv(out["curtailment"], index=False)
     regret = pd.DataFrame(
-        {d: regret_curve(c[f"osm_{d}"], true, BREAK_EVEN) for d in study},
+        {d: regret_curve(c[f"osm_{d}"], c["today"], BREAK_EVEN) for d in study},
         index=pd.Index(100 * BREAK_EVEN, name="break_even_curtailment_pct"),
     )
     regret.add_prefix("regret_pct_").to_csv(out["regret"])
@@ -141,26 +165,8 @@ if __name__ == "__main__":
         for d, p in zip(dates, sm.input.masks)
     }
     n_elec = pypsa.Network(sm.input.elec)
-    L = n_elec.lines
-    grid_share(masks, L.length).to_csv(out["share"], float_format="%.3f")
+    grid_share(masks, n_elec.lines.length).to_csv(out["share"], float_format="%.3f")
     osm_snapshot_lines(
-        dict(zip(dates, sm.input.snapshots)), shapes.union_all()
+        dict(zip(dates, sm.input.snapshots)), shapes.union_all(), v_min_kV
     ).to_file(out["osm_lines"], driver="GeoJSON")
-
-    lines = gpd.GeoDataFrame(
-        {
-            "line": L.index,
-            "v_nom_kV": L.bus0.map(n_elec.buses.v_nom).values,
-            "length_km": L.length.round(2).values,
-        },
-        geometry=L.geometry.map(wkt.loads).values,
-        crs=4326,
-    )
-    lines["geometry"] = lines.simplify(SIMPLIFY)
-    for (
-        d
-    ) in (
-        study
-    ):  # lines a data user knew at each date (existing but unmapped lines are unknown)
-        lines[f"known_{d}"] = ~masks[d].missing.reindex(L.index).astype(bool).values
-    lines.to_file(out["lines"], driver="GeoJSON")
+    model_lines(n_elec, masks, study).to_file(out["lines"], driver="GeoJSON")

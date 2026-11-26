@@ -11,19 +11,24 @@ Two network levels are involved:
   (build_masks.py).
 * the prepared model network (here 132 nodes): lines are corridors between
   model nodes. A corridor's capacity is scaled by the share of its underlying
-  ``elec.nc`` capacity that was known at a given date.
+  ``elec.nc`` capacity that was known at a given date (build_corridors.py).
 """
 
 from __future__ import annotations
 
+import gzip
+import json
 import sys
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pypsa
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from shapely import wkt
+from shapely.geometry import LineString
 
 # PyPSA-Earth's scripts/ (for add_battery_constraints)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -44,71 +49,76 @@ def read_csv(path, **kw) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Lines of elec.nc and model corridors
+# OSM snapshots and the lines of elec.nc
 # ---------------------------------------------------------------------------
 
 
-def read_busmap(path) -> pd.Series:
-    bm = pd.read_csv(path, index_col=0).squeeze("columns")
-
-    def norm(v):
-        if isinstance(v, float):
-            return str(int(v)) if v == v else None
-        return str(v)
-
-    bm.index = bm.index.map(norm)
-    return bm.map(norm)
+def first_number(x) -> float:
+    """First value of a ";"-separated OSM tag, NaN if missing or not a number."""
+    try:
+        return float(str(x).split(";")[0])
+    except (TypeError, ValueError):
+        return np.nan
 
 
-def composite_busmap(busmap_s, busmap_c) -> pd.Series:
-    """Map buses of elec.nc to buses of the clustered network (elec -> elec_s -> elec_s_N)."""
-    return read_busmap(busmap_s).map(read_busmap(busmap_c))
+def parse_circuits(tags: dict) -> float:
+    """Circuits as PyPSA-Earth reads them: circuits tag, else cables / 3, else 1."""
+    c = first_number(tags.get("circuits"))
+    if c == c:
+        return c
+    cab = first_number(tags.get("cables"))
+    return max(cab / 3.0, 1.0) if cab == cab else 1.0
 
 
-def line_capacity(lines, v_nom, num_parallel, n) -> pd.Series:
-    """Thermal capacity [MVA] from line type, voltage and number of circuits."""
-    i_nom = lines.type.map(n.line_types.i_nom)
-    s = np.sqrt(3) * i_nom * v_nom * num_parallel
-    return s.where(lines.type.astype(bool) & i_nom.notna(), lines.s_nom)
-
-
-def true_capacity(n_elec: pypsa.Network) -> pd.Series:
-    """Capacity [MVA] of each elec.nc line, as the model builds it from today's OSM tags."""
-    L = n_elec.lines
-    return line_capacity(L, L.bus0.map(n_elec.buses.v_nom), L.num_parallel, n_elec)
-
-
-def source_lines(n_elec: pypsa.Network, busmap: pd.Series) -> pd.DataFrame:
-    """elec.nc lines with the model corridor ("pair" of model nodes) they belong to."""
-    lines = n_elec.lines.copy()
-    lines["c0"] = lines.bus0.map(busmap)
-    lines["c1"] = lines.bus1.map(busmap)
-    lines = lines[lines[["c0", "c1"]].notna().all(axis=1)]
-    lines["pair"] = ["|".join(sorted(p)) for p in zip(lines.c0, lines.c1)]
-    lines["inter"] = lines.c0 != lines.c1
-    lines["s_true"] = true_capacity(n_elec).reindex(lines.index)
-    return lines
-
-
-def corridor_capacity(lines: pd.DataFrame, s: pd.Series) -> pd.Series:
-    """Sum of line capacity per corridor (lines inside one model node are ignored)."""
-    m = lines.inter
-    return s[m].groupby(lines.loc[m, "pair"]).sum()
-
-
-def corridor_ratio(lines: pd.DataFrame, s_known: pd.Series) -> pd.Series:
-    """Known / true existing capacity per corridor."""
-    cap_true = corridor_capacity(lines, lines.s_true)
-    cap_known = corridor_capacity(lines, s_known.reindex(lines.index)).reindex(
-        cap_true.index, fill_value=0
+def load_snapshot(path, v_min_kV: float) -> gpd.GeoDataFrame:
+    """
+    OSM power ways of one snapshot (voi/data/osm_history/<date>.json.gz) the
+    model can use: voltage tag >= `v_min_kV`. Columns `v` [kV] and `circ`.
+    """
+    els = json.loads(gzip.decompress(Path(path).read_bytes()))["elements"]
+    els = [e for e in els if len(e.get("geometry", [])) > 1]
+    v = [first_number(e.get("tags", {}).get("voltage")) / 1e3 for e in els]
+    keep = [i for i, x in enumerate(v) if x >= v_min_kV]
+    return gpd.GeoDataFrame(
+        {
+            "v": [v[i] for i in keep],
+            "circ": [parse_circuits(els[i].get("tags", {})) for i in keep],
+        },
+        geometry=[
+            LineString([(p["lon"], p["lat"]) for p in els[i]["geometry"]]) for i in keep
+        ],
+        crs=4326,
     )
-    return (cap_known / cap_true).where(cap_true > 0, 1.0)
+
+
+def elec_lines(n_elec: pypsa.Network) -> gpd.GeoDataFrame:
+    """Lines of elec.nc with voltage, circuits, length, capacity and geometry."""
+    L = n_elec.lines
+    return gpd.GeoDataFrame(
+        {
+            "v_nom": L.bus0.map(n_elec.buses.v_nom),
+            "num_parallel": L.num_parallel,
+            "length_km": L.length,
+            "s_nom": L.s_nom,  # from today's OSM tags: line type x voltage x circuits
+        },
+        geometry=L.geometry.map(wkt.loads),
+        crs=4326,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Corridors of the model network
+# ---------------------------------------------------------------------------
+
+
+def pair(a, b) -> str:
+    """Name of the corridor between model nodes a and b (order-independent)."""
+    return "|".join(sorted((a, b)))
 
 
 def clustered_pairs(n: pypsa.Network) -> pd.Series:
-    return pd.Series(
-        ["|".join(sorted(p)) for p in zip(n.lines.bus0, n.lines.bus1)], n.lines.index
-    )
+    """Corridor of each line of a model network."""
+    return pd.Series([pair(*p) for p in zip(n.lines.bus0, n.lines.bus1)], n.lines.index)
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +135,7 @@ def delaunay_pairs(n: pypsa.Network) -> set[str]:
     for simplex in tri.simplices:
         for i in range(3):
             a, c = b.index[simplex[i]], b.index[simplex[(i + 1) % 3]]
-            pairs.add("|".join(sorted((a, c))))
+            pairs.add(pair(a, c))
     return pairs
 
 
@@ -203,8 +213,8 @@ def solve(n: pypsa.Network, solving: dict, threads: int, log=None) -> pypsa.Netw
     """
     add_load_shedding(n, voll=solving["load_shedding"] * 1e3)
     options = dict(solving["options"], threads=threads)
-    if log:
-        options.update(LogFile=str(log), LogToConsole=0)
+    if log and solving["name"] == "gurobi":
+        options["LogToConsole"] = 0  # the log file has it all
     n.optimize.create_model()
     if "Kirchhoff-Voltage-Law" in n.model.constraints:
         n.model.remove_constraints("Kirchhoff-Voltage-Law")
@@ -212,6 +222,7 @@ def solve(n: pypsa.Network, solving: dict, threads: int, log=None) -> pypsa.Netw
         extra_functionality=_battery_constraints,
         solver_name=solving["name"],
         solver_options=options,
+        log_fn=str(log) if log else None,
     )
     # linopy reports a sub-optimal termination (numerical trouble) as status "ok"
     if status != "ok" or cond != "optimal":

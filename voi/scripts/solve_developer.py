@@ -20,24 +20,18 @@ is not, so this metric is stable across solver runs (within ~1.5 pp).
 import json
 import time
 
-import numpy as np
-import pandas as pd
 import pypsa
 import voi_lib as V
 
 
-def system(truth, grid: str, mask=None, lines=None) -> pypsa.Network:
+def system(truth, corridors=None) -> pypsa.Network:
+    """The fixed 2030 system, with the grid as known from `corridors` (None: today's grid)."""
     n = V.fix_capacities(pypsa.Network(truth))
-    if grid == "today":
+    if corridors is None:
         return n
-    s_known = V.read_csv(mask, index_col=0, dtype={"Line": str}).s_known
-    r = (
-        V.clustered_pairs(n)
-        .map(V.corridor_ratio(lines, s_known))
-        .fillna(1.0)
-        .clip(0, 1)
-    )
-    # existing capacity scales with the known share; planned additions are kept
+    known = V.read_csv(corridors, index_col=0, dtype={"corridor": str}).known_share
+    r = V.clustered_pairs(n).map(known).fillna(1.0).clip(0, 1)
+    # existing capacity (s_nom_min) scales with the known share; planned additions are kept
     n.lines["s_nom"] = (n.lines.s_nom - n.lines.s_nom_min * (1 - r)).clip(lower=0.0)
     return n
 
@@ -58,40 +52,40 @@ def curtailment(
     n.generators_t.p_max_pu[plant] = n.generators_t.p_max_pu[ref]
     V.solve(n, solving, threads=threads, log=log)
 
-    w = n.snapshot_weightings.generators
-    avail = n.generators_t.p_max_pu[plant] * size
-    e = float((avail * w).sum())
-    g = n.generators[n.generators.carrier.isin(V.VRE)]
-    A = (
-        (n.generators_t.p_max_pu[g.index] * g.p_nom).T.groupby(g.bus).sum().T
-    )  # available
-    U = n.generators_t.p[g.index].T.groupby(g.bus).sum().T  # used
-    lab = V.congestion_zones(n)
-    zone = lab[A.columns].eq(lab[node], axis=0)
-    rate = 1 - (U * zone).sum(axis=1) / (A * zone).sum(axis=1).where(lambda x: x > 0)
+    weight = n.snapshot_weightings.generators
+    plant_avail = n.generators_t.p_max_pu[plant] * size  # MW per snapshot
+    plant_MWh = float((plant_avail * weight).sum())
+    vre = n.generators[n.generators.carrier.isin(V.VRE)]
+    # wind and solar per bus and snapshot: available and used
+    available = (
+        (n.generators_t.p_max_pu[vre.index] * vre.p_nom).T.groupby(vre.bus).sum().T
+    )
+    used = n.generators_t.p[vre.index].T.groupby(vre.bus).sum().T
+    zones = V.congestion_zones(n)
+    in_zone = zones[available.columns].eq(zones[node], axis=0)
+    zone_avail = (available * in_zone).sum(axis=1)
+    rate = 1 - (used * in_zone).sum(axis=1) / zone_avail.where(zone_avail > 0)
     return dict(
-        curtailment=float((avail * rate.fillna(0) * w).sum() / e),
-        avail_MWh=e,
+        curtailment=float((plant_avail * rate.fillna(0) * weight).sum() / plant_MWh),
+        avail_MWh=plant_MWh,
         shed_MWh=V.shed_MWh(n),
     )
 
 
 if __name__ == "__main__":
     sm = snakemake  # noqa: F821
-    grid, node = sm.wildcards.grid, sm.wildcards.node
-    lines = None
-    if grid != "today":
-        n_elec = pypsa.Network(sm.input.elec)
-        lines = V.source_lines(
-            n_elec, V.composite_busmap(sm.input.busmap_s, sm.input.busmap_c)
-        )
     t0 = time.time()
-    n = system(sm.input.truth, grid, sm.input.get("mask"), lines)
+    n = system(sm.input.truth, sm.input.get("corridors"))
     row = dict(
-        grid=grid,
-        node=node,
+        grid=sm.wildcards.grid,
+        node=sm.wildcards.node,
         **curtailment(
-            n, node, sm.params.plant_MW, sm.params.solving, sm.threads, sm.log[0]
+            n,
+            sm.wildcards.node,
+            sm.params.plant_MW,
+            sm.params.solving,
+            sm.threads,
+            sm.log[0],
         ),
     )
     row["seconds"] = time.time() - t0

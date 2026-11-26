@@ -41,8 +41,12 @@ snapshot, which matches the model grid to within 1 % of line length.
    *geometrically* to the lines of today's model grid (`elec.nc`). A line counts as
    missing at a date if less than half of its length lies within 500 m of a mapped way.
    Otherwise its capacity is scaled by the voltage and circuits tags of that time.
-   OSM way ids change too often to match lines by id.
-   [`scripts/build_masks.py`](scripts/build_masks.py)
+   OSM way ids change too often to match lines by id. The few model lines that the July
+   2026 snapshot does not show (the model grid is a slightly later extract) count as known
+   at every date. Per date, the known capacity of the lines is then summed per corridor
+   between model nodes.
+   [`scripts/build_masks.py`](scripts/build_masks.py),
+   [`scripts/build_corridors.py`](scripts/build_corridors.py)
 2. **Build dates.** OSM history cannot tell an unmapped line from one that did not exist
    yet: Zambian lines carry no `start_date` or lifecycle tags. About a quarter of today's
    grid was built after January 2014. Its commissioning dates were researched by hand
@@ -79,6 +83,7 @@ voi/
 ├── scripts/
 │   ├── voi_lib.py             shared helpers (corridor capacities, solving, congestion zones)
 │   ├── build_masks.py         OSM snapshots + build dates -> what was known of each line, per date
+│   ├── build_corridors.py     the same per corridor between model nodes
 │   ├── solve_truth.py         2030 capacity expansion on today's grid
 │   ├── list_nodes.py          candidate sites
 │   ├── solve_developer.py     one dispatch run: one site, one grid version
@@ -138,9 +143,10 @@ in `networks/voi`, `resources/voi`), then runs the rules in [`voi.smk`](voi.smk)
 | `voi_osm_model_grid` | the pinned OSM extract, in place of `download_osm_data` | seconds |
 | main workflow, up to `prepare_network` | `networks/voi/elec_s_132_ec_lcopt_6h.nc` | minutes plus downloads, ≈ 6 GB |
 | `voi_masks` | `results/voi/masks/osm_<date>.csv` | ≈ 1 min |
+| `voi_corridors` | `results/voi/corridors/osm_<date>.csv` | seconds |
 | `voi_truth` | `results/voi/truth.nc`: the 2030 plan | one LP (≈ 4.9 M rows, 2.3 M columns): ≈ 15–20 min on 8 threads, ≈ 8 GB |
 | `voi_developer` (660 jobs) | `results/voi/developer/<grid>/<node>.json` | each ≈ 2–6 min on 4 threads, ≈ 6 GB |
-| `voi_figure_data`, `voi_all` | `voi/figure_data/`, `voi/figures/` | ≈ 1 min |
+| `voi_figure_data`, `voi_figures` | `voi/figure_data/`, `voi/figures/` | ≈ 1 min |
 
 The developer runs dominate: 132 sites × 5 grid versions = 660 independent dispatch
 problems, in total roughly 30 job-hours (≈ 120 core-hours). They are meant to run in parallel, for example on a cluster
@@ -168,6 +174,11 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
   the capacity of a few lines by up to 6 % differently, because ohsome clips ways at tile
   borders. Only the ways the method uses are kept: power lines and cables with a voltage
   of at least 35 kV, with their voltage, circuits and cables tags.
+
+  To add a snapshot date, download it with `fetch_osm_history.py` (it writes to
+  `data/osm_history/`) and add the date to `voi: osm_dates` in `config.voi.yaml`; to
+  forecast with it, also add it to `study_dates`. The last of `osm_dates` is the
+  reference ("today"); it should show the same grid as the model grid extract above.
 
 ### Line build dates
 

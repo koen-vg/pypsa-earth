@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Value of grid data: rules plugged into the main workflow via `custom_rules` in
-# voi/config.voi.yaml. Outputs go to results/<run>/ (masks, truth plan, developer runs);
-# the figure data and figures go to voi/figure_data and voi/figures. See voi/README.md.
+# voi/config.voi.yaml. Outputs go to results/<run>/ (masks, corridors, truth plan,
+# developer runs); the figure data and figures go to voi/figure_data and voi/figures.
+# See voi/README.md.
 
 VOI = config["voi"]
 VOI_RES = "results/" + RDIR
@@ -14,6 +15,8 @@ VOI_MODEL = "elec_s{simpl}_{clusters}_ec_l{ll}_{opts}".format(
 VOI_CLUSTERS = config["scenario"]["clusters"][0]
 VOI_DATES = VOI["osm_dates"]
 VOI_STUDY = VOI["study_dates"]
+# OSM lines below this voltage are dropped by clean_osm_data, so they cannot count as mapped
+VOI_V_MIN_KV = config["osm"]["clean_osm_data"]["threshold_voltage"] / 1e3
 VOI_SOLVING = dict(
     name=config["solving"]["solver"]["name"],
     options=config["solving"]["solver_options"][config["solving"]["solver"]["options"]],
@@ -23,6 +26,7 @@ VOI_SOLVING = dict(
 
 wildcard_constraints:
     grid=r"today|osm_\d{4}-\d{2}-\d{2}",
+    date=r"\d{4}-\d{2}-\d{2}",
     node=r"[^/]+",
 
 
@@ -61,12 +65,27 @@ rule voi_masks:
         build_date_lines="voi/data/line_build_dates_lines.csv",
     params:
         dates=VOI_DATES,
+        v_min_kV=VOI_V_MIN_KV,
     output:
         masks=expand(VOI_RES + "masks/osm_{date}.csv", date=VOI_DATES),
     resources:
         mem_mb=3000,
     script:
         "scripts/build_masks.py"
+
+
+rule voi_corridors:
+    input:
+        mask=VOI_RES + "masks/osm_{date}.csv",
+        elec="networks/" + RDIR + "elec.nc",
+        busmap_s="resources/" + RDIR + "bus_regions/busmap_elec_s.csv",
+        busmap_c="resources/" + RDIR + f"bus_regions/busmap_elec_s_{VOI_CLUSTERS}.csv",
+    output:
+        corridors=VOI_RES + "corridors/osm_{date}.csv",
+    resources:
+        mem_mb=3000,
+    script:
+        "scripts/build_corridors.py"
 
 
 rule voi_truth:
@@ -95,19 +114,17 @@ checkpoint voi_nodes:
         "scripts/list_nodes.py"
 
 
-def voi_mask(w):
+def voi_corridors(w):
+    # reality uses today's grid as is; a forecast uses the grid as known at its date
     if w.grid == "today":
         return {}
-    return {"mask": VOI_RES + "masks/" + w.grid + ".csv"}
+    return {"corridors": VOI_RES + "corridors/" + w.grid + ".csv"}
 
 
 rule voi_developer:
     input:
-        unpack(voi_mask),
+        unpack(voi_corridors),
         truth=VOI_RES + "truth.nc",
-        elec="networks/" + RDIR + "elec.nc",
-        busmap_s="resources/" + RDIR + "bus_regions/busmap_elec_s.csv",
-        busmap_c="resources/" + RDIR + f"bus_regions/busmap_elec_s_{VOI_CLUSTERS}.csv",
     params:
         plant_MW=VOI["plant_MW"],
         solving=VOI_SOLVING,
@@ -141,6 +158,7 @@ rule voi_figure_data:
     params:
         osm_dates=VOI_DATES,
         study_dates=VOI_STUDY,
+        v_min_kV=VOI_V_MIN_KV,
     output:
         runs=VOI_RES + "developer.csv",
         curtailment="voi/figure_data/developer_curtailment.csv",
@@ -154,7 +172,7 @@ rule voi_figure_data:
         "scripts/export_figure_data.py"
 
 
-rule voi_all:
+rule voi_figures:
     input:
         rules.voi_figure_data.output,
     params:
@@ -168,3 +186,8 @@ rule voi_all:
         ),
     script:
         "scripts/plot_figures.py"
+
+
+rule voi_all:
+    input:
+        rules.voi_figures.output,

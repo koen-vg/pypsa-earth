@@ -12,13 +12,15 @@ Matching is geometric, because OSM way ids churn when ways are split or
 redrawn. At date d a model line is
 
 * missing from OSM, if < 50 % of its length lies within 500 m of ways that
-  carry a usable voltage tag (>= 35 kV, as in clean_osm_data);
+  carry a usable voltage tag (>= the threshold_voltage of clean_osm_data);
 * otherwise known with a capacity scaled by the voltage and circuits tags of
   that time (along each stretch of the line the best-tagged matching way
   counts, so parallel lower-voltage ways do not dilute it).
 
 Both are measured relative to the latest snapshot (the reference, "today"),
 matched in the same way, so the reference reproduces the model grid exactly.
+The few model lines the reference does not show (the model grid is a slightly
+later OSM extract) count as known, at full capacity, at every date.
 
 OSM history cannot tell an unmapped line from one that did not exist yet.
 Lines that were built or changed after date d (line_build_dates.csv) are
@@ -34,73 +36,23 @@ Output per date (results/<run>/masks/osm_<date>.csv), one row per elec.nc line:
   s_known        capacity a data user would assume [MVA]; 0 if missing
 """
 
-import gzip
-import json
-
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pypsa
 import voi_lib as V
-from shapely import wkt
-from shapely.geometry import LineString
 
 CRS = 32735  # UTM 35S
 BUFFER = 500.0  # m
-V_MIN = 35.0  # kV, osm.clean_osm_data.threshold_voltage in config.zm.tutorial.yaml
-
-
-def first_number(x):
-    try:
-        return float(str(x).split(";")[0])
-    except (TypeError, ValueError):
-        return np.nan
-
-
-def parse_circuits(tags):
-    """Circuits as PyPSA-Earth reads them: circuits tag, else cables / 3, else 1."""
-    c = first_number(tags.get("circuits"))
-    if c == c:
-        return c
-    cab = first_number(tags.get("cables"))
-    return max(cab / 3.0, 1.0) if cab == cab else 1.0
-
-
-def load_snapshot(path) -> gpd.GeoDataFrame:
-    els = [
-        e
-        for e in json.loads(gzip.decompress(open(path, "rb").read()))["elements"]
-        if len(e.get("geometry", [])) > 1
-    ]
-    return gpd.GeoDataFrame(
-        {
-            "id": [e["id"] for e in els],
-            "v": [first_number(e.get("tags", {}).get("voltage")) / 1e3 for e in els],
-            "circ": [parse_circuits(e.get("tags", {})) for e in els],
-        },
-        geometry=[
-            LineString([(p["lon"], p["lat"]) for p in e["geometry"]]) for e in els
-        ],
-        crs=4326,
-    ).to_crs(CRS)
-
-
-def model_lines(n_elec) -> gpd.GeoDataFrame:
-    L = n_elec.lines
-    return gpd.GeoDataFrame(
-        {"v_nom": L.bus0.map(n_elec.buses.v_nom), "num_parallel": L.num_parallel},
-        geometry=L.geometry.map(wkt.loads),
-        crs=4326,
-    ).to_crs(CRS)
 
 
 def match_snapshot(lines: gpd.GeoDataFrame, hist: gpd.GeoDataFrame) -> pd.DataFrame:
-    """Coverage and tag-based capacity scale of each model line by the ways of one snapshot.
+    """Coverage and tag-based capacity scale of each model line by the (usable) ways of one snapshot.
 
     Ways are taken in order of decreasing (voltage x circuits) ratio to the
     model line, each contributing only the part of the line not yet covered.
     """
-    usable = hist[hist.v >= V_MIN].copy()
+    usable = hist.copy()
     usable["geometry"] = usable.buffer(BUFFER)
     j = gpd.sjoin(
         lines[["geometry"]].rename_axis("line").reset_index(),
@@ -174,16 +126,19 @@ def check_build_date_lines(n_elec: pypsa.Network, path):
 
 
 def build_masks(
-    n_elec, snapshots: dict, build_dates: pd.DataFrame
+    n_elec, snapshots: dict, build_dates: pd.DataFrame, v_min_kV: float
 ) -> dict[str, pd.DataFrame]:
-    lines = model_lines(n_elec)
-    s_true = V.true_capacity(n_elec)
-    ref_date = max(snapshots)
-    ref = match_snapshot(lines, load_snapshot(snapshots[ref_date]))
+    lines = V.elec_lines(n_elec).to_crs(CRS)
+    s_true = lines.s_nom
+
+    def match(path):
+        return match_snapshot(lines, V.load_snapshot(path, v_min_kV).to_crs(CRS))
+
+    ref = match(snapshots[max(snapshots)])
     ref_present = ref.coverage >= 0.5
     out = {}
     for date, path in snapshots.items():
-        m = match_snapshot(lines, load_snapshot(path))
+        m = match(path)
         missing_osm = (m.coverage < 0.5) & ref_present
         scale = (m.scale / ref.scale).where(ref_present, 1.0).clip(upper=1.0)
         later = build_dates[build_dates.in_service > pd.Timestamp(date)]
@@ -214,6 +169,7 @@ if __name__ == "__main__":
         n_elec,
         dict(zip(dates, sm.input.snapshots)),
         read_build_dates(sm.input.build_dates),
+        sm.params.v_min_kV,
     )
     for date, out in zip(dates, sm.output.masks):
         masks[date].to_csv(out)

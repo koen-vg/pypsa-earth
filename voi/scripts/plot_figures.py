@@ -32,10 +32,8 @@ INK, INK2, MUTED, GRID = "#0b0b0b", "#52514e", "#9a9893", "#e4e3df"
 LINE = "#1d3557"  # transmission lines in all maps
 LAND = "#ecebe8"
 LW_HV, LW_LV = 1.6, 0.45
-FS, FS_NOTE = (
-    12,
-    11,
-)  # base text (ticks, axis labels, panel titles); annotations and legends
+FS = 12  # base text: ticks, axis labels, panel titles
+FS_NOTE = 11  # annotations and legends
 plt.rcParams.update(
     {
         "font.size": FS,
@@ -165,9 +163,8 @@ def read_curtailment(data: Path):
     c = pd.read_csv(
         data / "developer_curtailment.csv", dtype={"node": str, "grid_date": str}
     )
-    today = (
-        c.grid_date.max()
-    )  # the reference: today's grid, the forecasts are scored against it
+    # the reference: today's grid, the forecasts are scored against it
+    today = c.grid_date.max()
     study = sorted(set(c.grid_date) - {today})
     return c, study, today
 
@@ -217,18 +214,13 @@ def developer_map(data: Path, out: Path):
     )
     seq_norm = mcolors.Normalize(0, 50)
     div_norm = mcolors.TwoSlopeNorm(vmin=-20, vcenter=0, vmax=60)
-    edge = dict(
-        edgecolor="face", lw=0.3
-    )  # no visible borders; face-coloured edge avoids hairline seams
+    # no visible borders; a face-coloured edge avoids hairline seams
+    edge = dict(edgecolor="face", lw=0.3)
 
     cols = study + [today]
     ns = len(study)
-    ratios = [1] * ns + [
-        0.1,
-        1,
-        0.1,
-        0.04,
-    ]  # study maps | gap | reference map | gap | colorbar
+    # study maps | gap | reference map | gap | colorbar
+    ratios = [1] * ns + [0.1, 1, 0.1, 0.04]
     fig = plt.figure(figsize=(14 * sum(ratios) / 4.24, 7.2))
     gs = fig.add_gridspec(
         2,
@@ -344,16 +336,15 @@ def developer_regret(data: Path, out: Path):
     c, study, today = read_curtailment(data)
     regret = pd.read_csv(data / "developer_regret.csv", index_col=0)
     ramp = mcolors.LinearSegmentedColormap.from_list("b", ["#bcd6f5", BLUE, "#0b2f5c"])
-    dates = pd.read_csv(
-        data / "osm_grid_share.csv"
-    ).date.tolist()  # colours as in osm_maps
+    # colours by date, as in osm_maps
+    dates = pd.read_csv(data / "osm_grid_share.csv").date.tolist()
     scol = {d: mcolors.to_hex(ramp(i / (len(dates) - 1))) for i, d in enumerate(dates)}
 
     # top: how the regret arises with the oldest map, one row per site, at an example break-even CX
-    s18, CX, XMAX, BAR = study[0], 15.0, 40, "#cfcdc7"
+    oldest, CX, XMAX, BAR = study[0], 15.0, 40, "#cfcdc7"
     fc = c.pivot(index="node", columns="grid_date", values="curtailment_pct")
     o = (
-        pd.DataFrame({"t": fc[today], "f": fc[s18]})
+        pd.DataFrame({"t": fc[today], "f": fc[oldest]})
         .sort_values(["f", "t"])
         .reset_index(drop=True)
     )
@@ -415,9 +406,9 @@ def developer_regret(data: Path, out: Path):
         color=INK2,
         arrowprops=dict(arw, color=INK2),
     )
-    i = o.index[(o.f > 29) & (o.f < 30.5)].max()  # a forecast tick in the 28-30 % group
+    i = o.index[o.f <= 30.5].max()  # the highest forecast tick up to ~30 %
     a.annotate(
-        f"forecast with the\n{label(s18)} OSM grid",
+        f"forecast with the\n{label(oldest)} OSM grid",
         (o.f[i], i),
         xytext=(32, 47),
         ha="left",
@@ -426,25 +417,32 @@ def developer_regret(data: Path, out: Path):
         color=INK2,
         arrowprops=dict(arw, color=INK2),
     )
-    i = o.index[rej].max()  # topmost wrongly rejected site
-    a.annotate(
-        "margin lost by a wrongly rejected site",
-        (8, i),
-        xytext=(0, N + 8),
-        ha="left",
-        va="center",
-        fontsize=FS_NOTE,
-        color=ORANGE,
-        annotation_clip=False,
-        arrowprops=dict(arw, color=ORANGE),
-    )
+    if rej.any():
+        i = o.index[rej].max()  # topmost wrongly rejected site
+        a.annotate(
+            "margin lost by a wrongly rejected site",
+            (max(8.0, o.t[i] + 1), i),  # a point on its orange segment
+            xytext=(0, N + 8),
+            ha="left",
+            va="center",
+            fontsize=FS_NOTE,
+            color=ORANGE,
+            annotation_clip=False,
+            arrowprops=dict(arw, color=ORANGE),
+        )
 
     # bottom: regret over all break-even values, per data version
     X = regret.index.values
     curves = {d: regret[f"regret_pct_{d}"] for d in study}
+    YMAX = max(8.5, 1.05 * max(curves[d].max() for d in study))
     for d in study:
-        b.plot(X, curves[d], color=scol[d], lw=2.2 if d == s18 else 1.5, zorder=3)
-    dy = {study[1]: 5, study[2]: -5}  # 2020 and 2022 end close together
+        b.plot(X, curves[d], color=scol[d], lw=2.2 if d == oldest else 1.5, zorder=3)
+    # end labels: nudge apart curves that end close together
+    ends = sorted(study, key=lambda d: curves[d].iloc[-1])
+    dy = {}
+    for lo, hi in zip(ends, ends[1:]):
+        if curves[hi].iloc[-1] - curves[lo].iloc[-1] < 0.05 * YMAX:
+            dy[lo], dy[hi] = -5, 5
     for d in study:
         b.annotate(
             f"{label(d)} OSM grid",
@@ -456,7 +454,7 @@ def developer_regret(data: Path, out: Path):
             color=scol[d],
         )
     b.axvline(CX, color=INK, lw=1, ls=(0, (4, 3)))
-    y = curves[s18].iloc[np.argmin(np.abs(X - CX))]
+    y = curves[oldest].iloc[np.argmin(np.abs(X - CX))]
     b.plot([CX], [y], "o", color=ORANGE, ms=5, zorder=4)
     b.annotate(
         "sum of the orange margins\ndivided by number of sites",
@@ -471,7 +469,7 @@ def developer_regret(data: Path, out: Path):
     )
     b.text(
         CX - 0.4,
-        8.4,
+        YMAX - 0.1,
         f"example:\n$C$ = {CX:.0f} %",
         ha="right",
         va="top",
@@ -479,7 +477,7 @@ def developer_regret(data: Path, out: Path):
         color=INK2,
     )
     b.set_xlim(0, XMAX)
-    b.set_ylim(0, 8.5)
+    b.set_ylim(0, YMAX)
     b.xaxis.set_major_formatter(pct)
     b.yaxis.set_major_formatter(pct)
     b.set_xlabel("Break-even curtailment $C$")
