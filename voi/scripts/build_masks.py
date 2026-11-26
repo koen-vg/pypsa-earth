@@ -15,8 +15,9 @@ redrawn. At date d a model line is
 * missing from OSM, if < 50 % of its length lies within 500 m of ways that
   carry a usable voltage tag (>= the threshold_voltage of clean_osm_data);
 * otherwise known with a capacity scaled by the voltage and circuits tags of
-  that time (along each stretch of the line the best-tagged matching way
-  counts, so parallel lower-voltage ways do not dilute it).
+  that time. Along the line (sampled every 50 m) the best-tagged way nearby
+  counts, so parallel lower-voltage ways do not dilute it. Sampling makes the
+  result independent of how OSM cuts a line into ways.
 
 Both are measured relative to the latest snapshot (the reference, "today"),
 matched in the same way, so the reference reproduces the model grid exactly.
@@ -42,43 +43,42 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pypsa
+import shapely
 import voi_lib as V
 
 CRS = 32735  # UTM 35S
 BUFFER = 500.0  # m
+STEP = 50.0  # m, sampling of model lines
 MAX_KM = 3.0  # a substation in substations.csv to its elec.nc bus
 
 
 def match_snapshot(lines: gpd.GeoDataFrame, hist: gpd.GeoDataFrame) -> pd.DataFrame:
-    """Coverage and tag-based capacity scale of each model line by the (usable) ways of one snapshot.
-
-    Ways are taken in order of decreasing (voltage x circuits) ratio to the
-    model line, each contributing only the part of the line not yet covered.
     """
-    usable = hist.copy()
-    usable["geometry"] = usable.buffer(BUFFER)
-    j = gpd.sjoin(
-        lines[["geometry"]].rename_axis("line").reset_index(),
-        usable[["v", "circ", "geometry"]],
-        predicate="intersects",
-    )
+    Coverage and tag-based capacity scale of each model line by the (usable) ways of one snapshot.
+
+    The line is sampled every STEP m. A point is covered if a way lies within
+    BUFFER; its ratio is that of the best-tagged such way, (voltage x circuits)
+    relative to the model line, at most 1. coverage = share of covered points,
+    scale = mean ratio over covered points.
+    """
+    tree = shapely.STRtree(hist.geometry.values)
     out = []
-    for li, grp in j.groupby("line"):
-        g = lines.geometry[li]
-        v_now, c_now = lines.v_nom[li], lines.num_parallel[li]
-        ratio = np.minimum(grp.v.values / v_now, 1.0) * np.minimum(
-            grp.circ.values / c_now, 1.0
+    for li, g in lines.geometry.items():
+        pts = [
+            line.interpolate(x)
+            for line in getattr(g, "geoms", [g])
+            for x in np.arange(STEP / 2, line.length, STEP)
+        ]
+        if not pts:
+            out.append((li, 0.0, 0.0))
+            continue
+        pi, wi = tree.query(pts, predicate="dwithin", distance=BUFFER)
+        ratio = np.minimum(hist.v.values[wi] / lines.v_nom[li], 1.0) * np.minimum(
+            hist.circ.values[wi] / lines.num_parallel[li], 1.0
         )
-        done, acc = None, 0.0
-        for k in np.argsort(-ratio):
-            part = g.intersection(usable.geometry[grp.index_right.values[k]])
-            new = part if done is None else part.difference(done)
-            acc += ratio[k] * new.length
-            done = part if done is None else done.union(part)
-        cov = done.length / g.length if g.length else 0.0
-        out.append((li, cov, acc / done.length if done.length else 0.0))
-    df = pd.DataFrame(out, columns=["line", "coverage", "scale"]).set_index("line")
-    return df.reindex(lines.index).fillna({"coverage": 0.0, "scale": 0.0})
+        best = pd.Series(ratio).groupby(pi).max()
+        out.append((li, len(best) / len(pts), best.mean() if len(best) else 0.0))
+    return pd.DataFrame(out, columns=["line", "coverage", "scale"]).set_index("line")
 
 
 def route_lines(n_elec: pypsa.Network, route: str, kv: float, substations) -> tuple:

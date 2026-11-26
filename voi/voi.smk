@@ -57,6 +57,18 @@ rule voi_osm_model_grid:
                 shutil.copyfileobj(f, g)
 
 
+rule voi_osm_history:
+    # OSM power lines on a past date, from ohsome. The snapshots are shipped in
+    # voi/data/osm_history, so this only runs for a date without one.
+    params:
+        bbox=VOI["osm_bbox"],
+        v_min_kV=VOI_V_MIN_KV,
+    output:
+        "voi/data/osm_history/{date}.json.gz",
+    script:
+        "scripts/fetch_osm_history.py"
+
+
 rule voi_masks:
     input:
         elec="networks/" + RDIR + "elec.nc",

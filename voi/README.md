@@ -40,8 +40,9 @@ snapshot, which matches the model grid to within 1 % of line length.
    ones PyPSA-Earth uses) on 1 January 2014, 2016, …, 2024 and on 1 July 2026 are matched
    *geometrically* to the lines of today's model grid (`elec.nc`). A line counts as
    missing at a date if less than half of its length lies within 500 m of a mapped way.
-   Otherwise its capacity is scaled by the voltage and circuits tags of that time.
-   OSM way ids change too often to match lines by id. The few model lines that the July
+   Otherwise its capacity is scaled by the voltage and circuits tags of that time: along
+   the line, sampled every 50 m, the best-tagged way nearby counts. OSM way ids change too
+   often to match lines by id. The few model lines that the July
    2026 snapshot does not show (the model grid is a slightly later extract) count as known
    at every date. Per date, the known capacity of the lines is then summed per corridor
    between model nodes.
@@ -89,7 +90,7 @@ voi/
 │   ├── solve_developer.py     one dispatch run: one site, one grid version
 │   ├── export_figure_data.py  collects the runs, writes figure_data/
 │   ├── plot_figures.py        figure_data/ -> figures/
-│   └── fetch_osm_history.py   how data/osm_history was downloaded (not part of the workflow)
+│   └── fetch_osm_history.py   downloads an OSM snapshot from ohsome (only for missing dates)
 ├── data/
 │   ├── osm_model_grid/        pinned OSM extract the model grid is built from
 │   ├── osm_history/           pinned OSM snapshots, 2014 - Jul 2026
@@ -141,6 +142,7 @@ in `networks/voi`, `resources/voi`), then runs the rules in [`voi.smk`](voi.smk)
 | Rule | Output | Cost |
 |---|---|---|
 | `voi_osm_model_grid` | the pinned OSM extract, in place of `download_osm_data` | seconds |
+| `voi_osm_history` | `voi/data/osm_history/<date>.json.gz`, only for dates without a shipped snapshot | a minute |
 | main workflow, up to `prepare_network` | `networks/voi/elec_s_132_ec_lcopt_6h.nc` | minutes plus downloads, ≈ 6 GB |
 | `voi_masks` | `results/voi/masks/osm_<date>.csv` | ≈ 1 min |
 | `voi_corridors` | `results/voi/corridors/osm_<date>.csv` | seconds |
@@ -166,18 +168,19 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
   as downloaded on 3 November 2026 (md5 `fdf6c58165cdd5773622e2cd1c8ba6aa`).
   `config.voi.yaml` disables `download_osm_data`, and the rule `voi_osm_model_grid`
   unpacks this extract instead.
-* **The OSM snapshots** ([`data/osm_history`](data/osm_history)): 2014–2020 come from
-  Overpass API attic queries, 2022–2026 from the ohsome full-history API (Overpass timed out
-  for those dates); [`scripts/fetch_osm_history.py`](scripts/fetch_osm_history.py) shows
-  both. A new ohsome download of the early dates finds the same missing lines but scales
-  the capacity of a few lines by up to 6 % differently, because ohsome clips ways at tile
-  borders. Only the ways the method uses are kept: power lines and cables with a voltage
-  of at least 35 kV, with their voltage, circuits and cables tags.
+* **The OSM snapshots** ([`data/osm_history`](data/osm_history)): from the
+  [ohsome API](https://api.ohsome.org) (HeiGIT's full-history OSM database), downloaded
+  on 4 November 2026. Only the ways the method uses are kept: power lines and cables with a
+  voltage of at least 35 kV, with their power, voltage, circuits and cables tags. OSM
+  history is fixed, but a later download can still differ slightly, e.g. where data were
+  redacted.
 
-  To add a snapshot date, download it with `fetch_osm_history.py` (it writes to
-  `data/osm_history/`) and add the date to `voi: osm_dates` in `config.voi.yaml`; to
-  forecast with it, also add it to `study_dates`. The last of `osm_dates` is the
-  reference ("today"); it should show the same grid as the model grid extract above.
+  The rule `voi_osm_history` ([`scripts/fetch_osm_history.py`](scripts/fetch_osm_history.py))
+  makes a snapshot for a date that has none. To add a date, add it to `voi: osm_dates` in
+  `config.voi.yaml` (and to `study_dates` to forecast with it). The last of `osm_dates` is
+  the reference ("today"); it should show the same grid as the model grid extract above.
+  The shipped snapshots came from the same ohsome data, downloaded in 2-degree tiles with
+  geometries clipped at tile borders; the fragments of each way are merged.
 
 ### Line build dates
 

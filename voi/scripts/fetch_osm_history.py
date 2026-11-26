@@ -2,169 +2,125 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-How the OSM snapshots in voi/data/osm_history were made. Not part of the
-workflow: the snapshots are shipped, and a fresh download does not reproduce
-them exactly (see voi/README.md).
+Snapshot of the OSM power lines in Zambia's bounding box as they were on a
+past date, from the ohsome API (HeiGIT's full-history OSM database).
 
-Each snapshot holds the OSM power=line/cable ways in Zambia's bounding box
-with a voltage tag >= 35 kV (the ones PyPSA-Earth uses), as they were on the
-given date, with their voltage/circuits/cables tags and geometry.
+The snapshots in voi/data/osm_history are shipped, so this rule only runs for
+a date without a snapshot (one added to `voi: osm_dates`).
 
-  --source overpass  Overpass API attic query (used for 2014-2020). Queries for
-                     later dates timed out.
-  --source ohsome    ohsome API full-history extraction (HeiGIT; used for
-                     2022-01-01, 2024-01-01 and 2026-07-01). The download is
-                     tiled, and ohsome clips geometries at tile borders, so a
-                     way crossing tiles is kept as several fragments. Matching
-                     to model lines is geometric, so this hardly matters, but
-                     the capacity scaling of a few lines differs by up to ~6 %
-                     from the Overpass version of the same date.
+ohsome's full-history endpoint returns every version of a way that was valid
+in a time window, with its validity (@validFrom, @validTo). The query asks
+for a one-day window starting at the date and keeps the versions valid at
+its start. Geometries are not clipped to the bounding box; should a way still
+arrive in several fragments, they are merged.
 
-  python voi/scripts/fetch_osm_history.py --source ohsome 2022-01-01 2024-01-01
+Only what the method uses is kept: power=line/cable ways with a voltage tag
+>= the threshold of clean_osm_data, with their power, voltage, circuits and
+cables tags. Each way becomes one element with its id, tags and geometry (a
+list of lat/lon points).
 """
 
-import argparse
 import gzip
 import json
 import time
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from collections import defaultdict
 
-OUT = Path(__file__).resolve().parents[1] / "data" / "osm_history"
-BBOX = (21.9, -18.1, 33.8, -8.2)  # lon/lat, Zambia
+import pandas as pd
+import voi_lib as V
+from shapely import line_merge
+from shapely.geometry import LineString, MultiLineString, shape
+from shapely.ops import unary_union
+
+URL = "https://api.ohsome.org/v1/elementsFullHistory/geometry"
 UA = "pypsa-zambia-voi/1.0 (research)"
-V_MIN = 35  # kV
+FILTER = "type:way and power in (line,cable) and voltage=*"
+TAGS = ("power", "voltage", "circuits", "cables")
 
 
-def get(url, data=None, timeout=900):
+def download(date: str, bbox) -> list[dict]:
+    """ohsome features of the way versions valid at some point on `date`."""
+    end = (pd.Timestamp(date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    q = urllib.parse.urlencode(
+        dict(
+            bboxes=",".join(map(str, bbox)),
+            time=f"{date},{end}",
+            filter=FILTER,
+            properties="tags",
+            clipGeometry="false",
+        )
+    )
     for attempt in range(6):
         try:
-            req = urllib.request.Request(url, data=data, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
+            req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=900) as r:
+                return json.loads(r.read())["features"]
         except Exception as e:  # noqa: BLE001
             wait = 30 * 2**attempt
             print(
-                f"{url[:60]}... attempt {attempt + 1} failed ({e}); retry in {wait}s",
-                flush=True,
+                f"ohsome {date}: attempt {attempt + 1} failed ({e}); retry in {wait}s"
             )
             time.sleep(wait)
-    raise RuntimeError(f"giving up on {url}")
+    raise RuntimeError(f"ohsome: giving up on {date}")
 
 
-def overpass(date: str) -> list[dict]:
-    x0, y0, x1, y1 = BBOX
-    q = (
-        f'[out:json][timeout:300][date:"{date}T00:00:00Z"];'
-        f'way["power"~"^(line|cable)$"]({y0},{x0},{y1},{x1});out tags geom;'
-    )
-    data = urllib.parse.urlencode({"data": q}).encode()
-    return get("https://overpass-api.de/api/interpreter", data)["elements"]
-
-
-def ohsome_versions(step=2.0) -> list[dict]:
-    """Every version of every power way with a voltage tag, 2007 - Jul 2026, in 2-degree tiles."""
-    x0, y0, x1, y1 = BBOX
-    feats, x = [], x0
-    while x < x1:
-        y = y0
-        while y < y1:
-            b = (
-                round(x, 3),
-                round(y, 3),
-                round(min(x + step, x1), 3),
-                round(min(y + step, y1), 3),
-            )
-            q = urllib.parse.urlencode(
-                dict(
-                    bboxes=",".join(map(str, b)),
-                    time="2007-10-08,2026-07-27",
-                    properties="tags",
-                    filter="type:way and power in (line,cable) and voltage=*",
-                )
-            )
-            feats += get(f"https://api.ohsome.org/v1/elementsFullHistory/geometry?{q}")[
-                "features"
-            ]
-            y += step
-        x += step
-    return feats
-
-
-def ohsome(feats: list[dict], date: str) -> list[dict]:
-    """The way versions valid at `date`, in Overpass's element format."""
-    t, els = f"{date}T00:00:00Z", []
-    for f in feats:
+def snapshot(features: list[dict], date: str, v_min_kV: float) -> list[dict]:
+    """The usable ways valid at the start of `date`, one element per way (or per piece)."""
+    t = f"{date}T00:00:00Z"
+    parts, tags = defaultdict(list), {}
+    for f in features:
         p = f["properties"]
         if not (p["@validFrom"] <= t < p["@validTo"]):
             continue
-        g = f["geometry"]
-        parts = (
-            [g["coordinates"]]
-            if g["type"] == "LineString"
-            else g["coordinates"] if g["type"] == "MultiLineString" else []
+        if not V.first_number(p.get("voltage")) / 1e3 >= v_min_kV:  # also drops NaN
+            continue
+        g = shape(f["geometry"])
+        if isinstance(g, (LineString, MultiLineString)) and not g.is_empty:
+            way = int(p["@osmId"].split("/")[1])
+            parts[way].append(g)
+            tags[way] = {k: p[k] for k in TAGS if k in p}
+    elements = []
+    for way in sorted(parts):
+        g = (
+            parts[way][0]
+            if len(parts[way]) == 1
+            else line_merge(unary_union(parts[way]))
         )
-        tags = {k: v for k, v in p.items() if not k.startswith("@")}
-        for coords in parts:
-            els.append(
+        for line in getattr(g, "geoms", [g]):
+            elements.append(
                 dict(
                     type="way",
-                    id=int(p["@osmId"].split("/")[1]),
-                    tags=tags,
-                    geometry=[dict(lon=c[0], lat=c[1]) for c in coords],
+                    id=way,
+                    tags=tags[way],
+                    geometry=[dict(lat=y, lon=x) for x, y in line.coords],
                 )
             )
-    return els
+    return elements
 
 
-def first_number(x):
-    try:
-        return float(str(x).split(";")[0])
-    except (TypeError, ValueError):
-        return float("nan")
-
-
-def write(date: str, elements: list[dict], source: str):
-    keep = [
-        dict(
-            type="way",
-            id=e["id"],
-            tags={
-                k: e["tags"][k]
-                for k in ("power", "voltage", "circuits", "cables")
-                if k in e["tags"]
-            },
-            geometry=e["geometry"],
-        )
-        for e in elements
-        if len(e.get("geometry", [])) > 1
-        and first_number(e.get("tags", {}).get("voltage")) / 1e3 >= V_MIN
-    ]
+def write(path, date: str, elements: list[dict], source: str, v_min_kV: float):
     out = dict(
         date=date,
         source=source,
-        note="OSM power=line/cable ways with voltage >= 35 kV in Zambia's bbox. "
-        "(c) OpenStreetMap contributors, ODbL 1.0",
-        elements=keep,
+        note=f"OSM power=line/cable ways with a voltage tag >= {v_min_kV:g} kV in Zambia's "
+        "bbox. (c) OpenStreetMap contributors, ODbL 1.0",
+        elements=elements,
     )
     raw = json.dumps(out, separators=(",", ":")).encode()
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"{date}.json.gz").write_bytes(gzip.compress(raw, 9, mtime=0))
-    print(f"{date}: {len(keep)} ways ({source})")
+    with open(path, "wb") as f:
+        f.write(gzip.compress(raw, 9, mtime=0))
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    sm = snakemake  # noqa: F821
+    date = sm.wildcards.date
+    features = download(date, sm.params.bbox)
+    stamp = pd.Timestamp.now("UTC").strftime("%Y-%m-%d")
+    write(
+        sm.output[0],
+        date,
+        snapshot(features, date, sm.params.v_min_kV),
+        f"ohsome API elementsFullHistory, downloaded {stamp}",
+        sm.params.v_min_kV,
     )
-    ap.add_argument("--source", choices=["overpass", "ohsome"], required=True)
-    ap.add_argument("dates", nargs="+")
-    a = ap.parse_args()
-    if a.source == "overpass":
-        for d in a.dates:
-            write(d, overpass(d), "Overpass attic query")
-    else:
-        feats = ohsome_versions()
-        for d in a.dates:
-            write(d, ohsome(feats, d), "ohsome elementsFullHistory")
