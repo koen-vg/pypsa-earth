@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-Shared helpers for the value-of-grid-data study (see voi/README.md).
+Shared helpers for the value-of-grid-information study (see
+value-of-grid-info/README.md).
 
 Two network levels are involved:
 
@@ -72,7 +73,7 @@ def parse_circuits(tags: dict) -> float:
 
 def load_snapshot(path, v_min_kV: float) -> gpd.GeoDataFrame:
     """
-    OSM power ways of one snapshot (voi/data/osm_history/<date>.json.gz) the
+    OSM power ways of one snapshot (value-of-grid-info/data/osm_history/<date>.json.gz) the
     model can use: voltage tag >= `v_min_kV`. Columns `v` [kV] and `circ`.
     """
     els = json.loads(gzip.decompress(Path(path).read_bytes()))["elements"]
@@ -209,7 +210,7 @@ def solve(n: pypsa.Network, solving: dict, threads: int, log=None) -> pypsa.Netw
     (the Kirchhoff voltage law constraints are dropped), for planning and
     dispatch alike. `solving` holds the solver name, its options (the preset
     named in the config's solving.solver.options) and the load-shedding price
-    [EUR/kWh], as passed by the rules in voi.smk.
+    [EUR/kWh], as passed by the rules in rules.smk.
     """
     add_load_shedding(n, voll=solving["load_shedding"] * 1e3)
     options = dict(solving["options"], threads=threads)

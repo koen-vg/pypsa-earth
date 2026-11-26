@@ -4,10 +4,10 @@
 """
 Measure, for every line of elec.nc, what OSM showed of it at past dates.
 
-Input: OSM snapshots (voi/data/osm_history/<date>.json.gz: power lines with
+Input: OSM snapshots (value-of-grid-info/data/osm_history/<date>.json.gz: power lines with
 tags and geometry as mapped on that date) and the hand-researched
-commissioning dates of lines built since 2014 (voi/data/line_build_dates.csv,
-with routes through the substations in voi/data/substations.csv).
+commissioning dates of lines built since 2014 (value-of-grid-info/data/line_build_dates.csv,
+with routes through the substations in value-of-grid-info/data/substations.csv).
 
 Matching is geometric, because OSM way ids churn when ways are split or
 redrawn. At date d a model line is
@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 import pypsa
 import shapely
-import voi_lib as V
+import value_of_grid_info as lib
 
 CRS = 32735  # UTM 35S
 BUFFER = 500.0  # m
@@ -142,7 +142,8 @@ def read_build_dates(n_elec: pypsa.Network, path, substations_path) -> pd.DataFr
         rows += [(line, r.route, r.role, r.in_service) for line in lines]
     if bad:
         raise ValueError(
-            "line_build_dates.csv: routes do not resolve on this elec.nc (see voi/README.md)"
+            "line_build_dates.csv: routes do not resolve on this elec.nc "
+            "(see value-of-grid-info/README.md)"
             "\n  " + "\n  ".join(bad)
         )
     out = pd.DataFrame(rows, columns=["line", "route", "role", "in_service"])
@@ -153,11 +154,11 @@ def read_build_dates(n_elec: pypsa.Network, path, substations_path) -> pd.DataFr
 def build_masks(
     n_elec, snapshots: dict, build_dates: pd.DataFrame, v_min_kV: float
 ) -> dict[str, pd.DataFrame]:
-    lines = V.elec_lines(n_elec).to_crs(CRS)
+    lines = lib.elec_lines(n_elec).to_crs(CRS)
     s_true = lines.s_nom
 
     def match(path):
-        return match_snapshot(lines, V.load_snapshot(path, v_min_kV).to_crs(CRS))
+        return match_snapshot(lines, lib.load_snapshot(path, v_min_kV).to_crs(CRS))
 
     ref = match(snapshots[max(snapshots)])
     ref_present = ref.coverage >= 0.5

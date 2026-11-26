@@ -18,7 +18,7 @@ Output (results/<run>/corridors/osm_<date>.csv), one row per corridor:
 
 import pandas as pd
 import pypsa
-import voi_lib as V
+import value_of_grid_info as lib
 
 
 def read_busmap(path) -> pd.Series:
@@ -45,7 +45,7 @@ def corridors(
     c0, c1 = L.bus0.map(busmap), L.bus1.map(busmap)
     between = c0.notna() & c1.notna() & (c0 != c1)
     pairs = pd.Series(
-        [V.pair(a, b) for a, b in zip(c0[between], c1[between])], L.index[between]
+        [lib.pair(a, b) for a, b in zip(c0[between], c1[between])], L.index[between]
     )
     out = pd.DataFrame(
         {
@@ -62,6 +62,6 @@ def corridors(
 if __name__ == "__main__":
     sm = snakemake  # noqa: F821
     n_elec = pypsa.Network(sm.input.elec)
-    mask = V.read_csv(sm.input.mask, index_col=0, dtype={"Line": str})
+    mask = lib.read_csv(sm.input.mask, index_col=0, dtype={"Line": str})
     busmap = composite_busmap(sm.input.busmap_s, sm.input.busmap_c)
     corridors(n_elec, busmap, mask.s_known).to_csv(sm.output.corridors)

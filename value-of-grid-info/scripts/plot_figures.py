@@ -2,13 +2,16 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-Draw the three blog figures from voi/figure_data/ alone (no model runs needed):
+Draw the three blog figures from value-of-grid-info/figure_data/ alone (no
+model runs needed):
 
   osm_maps          how the OSM grid filled in, 2014 - Jul 2026
   developer_map     forecast and error of a 200 MW plant's curtailment per site
   developer_regret  go / no-go regret over the break-even curtailment
 
-Standalone:  python voi/scripts/plot_figures.py [--data voi/figure_data] [--out voi/figures]
+Standalone:
+  python value-of-grid-info/scripts/plot_figures.py \
+      [--data value-of-grid-info/figure_data] [--out value-of-grid-info/figures]
 Each figure is written as PNG and as SVG (text as paths, coordinates rounded to 0.1 pt).
 """
 
@@ -54,7 +57,7 @@ plt.rcParams.update(
         "axes.titlelocation": "left",
         "axes.titlesize": FS,
         "svg.fonttype": "path",
-        "svg.hashsalt": "voi",
+        "svg.hashsalt": "value-of-grid-info",
         "axes.titlecolor": INK,
     }
 )

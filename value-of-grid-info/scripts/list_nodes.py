@@ -4,10 +4,10 @@
 """Candidate sites for the developer case: every model node in Zambia with a solar profile."""
 
 import pypsa
-import voi_lib as V
+import value_of_grid_info as lib
 
 if __name__ == "__main__":
     sm = snakemake  # noqa: F821
-    nodes = V.candidate_nodes(pypsa.Network(sm.input.network))
+    nodes = lib.candidate_nodes(pypsa.Network(sm.input.network))
     with open(sm.output[0], "w") as f:
         f.write("\n".join(nodes) + "\n")

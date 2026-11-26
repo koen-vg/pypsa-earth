@@ -2,23 +2,23 @@
 #
 # SPDX-License-Identifier: CC0-1.0
 #
-# Value of grid data (voi/README.md): model and study configuration.
+# Value of grid information (value-of-grid-info/README.md): model and study configuration.
 #
 # Layered on top of the light-data dispatch setup, so only the tutorial data bundles
 # and the 2013 Zambia ERA5 cutout are needed:
 #
-#   snakemake -j 8 voi_all --configfile config.zm.tutorial.yaml \
-#       test/config.zm.dispatch.yaml voi/config.voi.yaml
+#   snakemake -j 8 value_of_grid_info_all --configfile config.zm.tutorial.yaml \
+#       test/config.zm.dispatch.yaml value-of-grid-info/config.yaml
 
 run:
-  name: "voi"
+  name: "value-of-grid-info"
   shared_cutouts: true
 
-custom_rules: ["voi/voi.smk"]
+custom_rules: ["value-of-grid-info/rules.smk"]
 
 enable:
   # the model's grid is a pinned OSM extract (Geofabrik zambia-latest, 3 Nov 2026), see
-  # voi/data/osm_model_grid and rule voi_osm_model_grid
+  # value-of-grid-info/data/osm_model_grid and rule value_of_grid_info_osm_model_grid
   download_osm_data: false
 
 scenario:
@@ -61,7 +61,7 @@ clustering:
     exclude_carriers: []
     remove_stubs: false   # keep radial lines: they carry most of the OSM gaps
 
-# the VoI rules solve with this solver preset (configs/solving.default.yaml) and
+# the rules of this study solve with this solver preset (configs/solving.default.yaml) and
 # load-shedding price; they use transport flows and their own thread counts (below)
 solving:
   options:
@@ -70,9 +70,10 @@ solving:
     name: gurobi
     options: gurobi-default
 
-voi:
-  # OSM snapshots in voi/data/osm_history (rule voi_osm_history downloads missing
-  # ones); the last one is the reference ("today")
+value-of-grid-info:
+  # OSM snapshots in value-of-grid-info/data/osm_history (the rule
+  # value_of_grid_info_osm_history downloads missing ones); the last one is the
+  # reference ("today")
   osm_dates: ["2014-01-01", "2016-01-01", "2018-01-01", "2020-01-01", "2022-01-01", "2024-01-01", "2026-07-01"]
   # area of the snapshots: west, south, east, north [degrees]
   osm_bbox: [21.9, -18.1, 33.8, -8.2]

@@ -23,7 +23,8 @@ There are three ways to use this package, from seconds to hundreds of CPU hours:
 2. **Redraw the figures** from `figure_data/` alone (seconds; needs only pandas,
    geopandas and matplotlib):
    ```bash
-   pixi run python voi/scripts/plot_figures.py   # writes voi/figures/*.png, *.svg
+   # writes value-of-grid-info/figures/*.png and *.svg
+   pixi run python value-of-grid-info/scripts/plot_figures.py
    ```
 3. **Rerun the whole study**, from the raw input data to the figures (see
    [Full reproduction](#full-reproduction)).
@@ -42,10 +43,9 @@ snapshot, which matches the model grid to within 1 % of line length.
    missing at a date if less than half of its length lies within 500 m of a mapped way.
    Otherwise its capacity is scaled by the voltage and circuits tags of that time: along
    the line, sampled every 50 m, the best-tagged way nearby counts. OSM way ids change too
-   often to match lines by id. The few model lines that the July
-   2026 snapshot does not show (the model grid is a slightly later extract) count as known
-   at every date. Per date, the known capacity of the lines is then summed per corridor
-   between model nodes.
+   often to match lines by id. The few model lines that the July 2026 snapshot does not
+   show (the model grid is a slightly later extract) count as known at every date. Per
+   date, the known capacity of the lines is then summed per corridor between model nodes.
    [`scripts/build_masks.py`](scripts/build_masks.py),
    [`scripts/build_corridors.py`](scripts/build_corridors.py)
 2. **Build dates.** OSM history cannot tell an unmapped line from one that did not exist
@@ -77,27 +77,27 @@ snapshot, which matches the model grid to within 1 % of line length.
 ## Contents
 
 ```
-voi/
+value-of-grid-info/
 ├── README.md
-├── config.voi.yaml            model and study configuration (layered on the light-data setup)
-├── voi.smk                    Snakemake rules, plugged into the main workflow via `custom_rules`
+├── config.yaml               model and study configuration (on top of the light-data setup)
+├── rules.smk                 Snakemake rules, plugged into the main workflow (custom_rules)
 ├── scripts/
-│   ├── voi_lib.py             shared helpers (corridor capacities, solving, congestion zones)
-│   ├── build_masks.py         OSM snapshots + build dates -> what was known of each line, per date
-│   ├── build_corridors.py     the same per corridor between model nodes
-│   ├── solve_truth.py         2030 capacity expansion on today's grid
-│   ├── list_nodes.py          candidate sites
-│   ├── solve_developer.py     one dispatch run: one site, one grid version
-│   ├── export_figure_data.py  collects the runs, writes figure_data/
-│   ├── plot_figures.py        figure_data/ -> figures/
-│   └── fetch_osm_history.py   downloads an OSM snapshot from ohsome (only for missing dates)
+│   ├── value_of_grid_info.py shared helpers (corridors, solving, congestion zones)
+│   ├── fetch_osm_history.py  downloads an OSM snapshot from ohsome (only for missing dates)
+│   ├── build_masks.py        OSM snapshots + build dates -> what was known of each line
+│   ├── build_corridors.py    the same per corridor between model nodes
+│   ├── solve_truth.py        2030 capacity expansion on today's grid
+│   ├── list_nodes.py         candidate sites
+│   ├── solve_developer.py    one dispatch run: one site, one grid version
+│   ├── export_figure_data.py collects the runs, writes figure_data/
+│   └── plot_figures.py       figure_data/ -> figures/
 ├── data/
-│   ├── osm_model_grid/        pinned OSM extract the model grid is built from
-│   ├── osm_history/           pinned OSM snapshots, 2014 - Jul 2026
-│   ├── line_build_dates.csv   hand-researched commissioning dates (manual)
-│   └── substations.csv        the substations their routes run through (from OSM)
-├── figure_data/               the results behind the figures (CSV, GeoJSON)
-└── figures/                   the three figures (PNG, SVG)
+│   ├── osm_model_grid/       pinned OSM extract the model grid is built from
+│   ├── osm_history/          pinned OSM snapshots, 2014 - Jul 2026
+│   ├── line_build_dates.csv  hand-researched commissioning dates (manual)
+│   └── substations.csv       the substations their routes run through (from OSM)
+├── figure_data/              the results behind the figures (CSV, GeoJSON)
+└── figures/                  the three figures (PNG, SVG)
 ```
 
 ## Figure data
@@ -132,32 +132,35 @@ today's grid, the reference). Geometries are simplified to 0.005° (≈ 500 m).
 From the repository root:
 
 ```bash
-snakemake -j 8 voi_all --configfile config.zm.tutorial.yaml \
-    test/config.zm.dispatch.yaml voi/config.voi.yaml
+snakemake -j 8 value_of_grid_info_all --configfile config.zm.tutorial.yaml \
+    test/config.zm.dispatch.yaml value-of-grid-info/config.yaml
 ```
 
-This builds the 132-node model with the main PyPSA-Zambia workflow (run name `voi`, files
-in `networks/voi`, `resources/voi`), then runs the rules in [`voi.smk`](voi.smk):
+This builds the 132-node model with the main PyPSA-Zambia workflow (run name
+`value-of-grid-info`, files in `networks/value-of-grid-info`, `resources/value-of-grid-info`),
+then runs the rules in [`rules.smk`](rules.smk), all prefixed `value_of_grid_info_`:
 
 | Rule | Output | Cost |
 |---|---|---|
-| `voi_osm_model_grid` | the pinned OSM extract, in place of `download_osm_data` | seconds |
-| `voi_osm_history` | `voi/data/osm_history/<date>.json.gz`, only for dates without a shipped snapshot | a minute |
-| main workflow, up to `prepare_network` | `networks/voi/elec_s_132_ec_lcopt_6h.nc` | minutes plus downloads, ≈ 6 GB |
-| `voi_masks` | `results/voi/masks/osm_<date>.csv` | ≈ 1 min |
-| `voi_corridors` | `results/voi/corridors/osm_<date>.csv` | seconds |
-| `voi_truth` | `results/voi/truth.nc`: the 2030 plan | one LP (≈ 4.9 M rows, 2.3 M columns): ≈ 15–20 min on 8 threads, ≈ 8 GB |
-| `voi_developer` (660 jobs) | `results/voi/developer/<grid>/<node>.json` | each ≈ 2–6 min on 4 threads, ≈ 6 GB |
-| `voi_figure_data`, `voi_figures` | `voi/figure_data/`, `voi/figures/` | ≈ 1 min |
+| `osm_model_grid` | the pinned OSM extract, in place of `download_osm_data` | seconds |
+| `osm_history` | `resources/value-of-grid-info/osm_history/<date>.json.gz`, only for dates without a shipped snapshot | a minute |
+| main workflow, up to `prepare_network` | `networks/value-of-grid-info/elec_s_132_ec_lcopt_6h.nc` | minutes plus downloads, ≈ 6 GB |
+| `masks` | `results/value-of-grid-info/masks/osm_<date>.csv` | ≈ 1 min |
+| `corridors` | `results/value-of-grid-info/corridors/osm_<date>.csv` | seconds |
+| `truth` | `results/value-of-grid-info/truth.nc`: the 2030 plan | one LP (≈ 4.9 M rows, 2.3 M columns): ≈ 15–20 min on 8 threads, ≈ 8 GB |
+| `developer` (660 jobs) | `results/value-of-grid-info/developer/<grid>/<node>.json` | each ≈ 2–6 min on 4 threads, ≈ 6 GB |
+| `figure_data`, `figures` | `value-of-grid-info/figure_data/`, `value-of-grid-info/figures/` | ≈ 1 min |
 
 The developer runs dominate: 132 sites × 5 grid versions = 660 independent dispatch
-problems, in total roughly 30 job-hours (≈ 120 core-hours). They are meant to run in parallel, for example on a cluster
-through a Snakemake profile; `threads` and `resources: mem_mb` are set on each rule.
-A run can also be split up: `results/voi/developer/osm_2018-01-01/<node>.json` builds a
-single run, and Snakemake skips runs that are already done.
+problems, in total roughly 30 job-hours (≈ 120 core-hours). They are meant to run in
+parallel, for example on a cluster through a Snakemake profile; `threads` and
+`resources: mem_mb` are set on each rule. A run can also be split up:
+`results/value-of-grid-info/developer/osm_2018-01-01/<node>.json` builds a single run, and
+Snakemake skips runs that are already done.
 
-To redo only the figure data and figures from finished runs, ask for `voi_all` again; to
-check the OSM masks without solving anything, ask for `results/voi/masks/osm_2018-01-01.csv`.
+To redo only the figure data and figures from finished runs, ask for
+`value_of_grid_info_all` again; to check the OSM masks without solving anything, ask for
+`results/value-of-grid-info/masks/osm_2018-01-01.csv`.
 
 ### Pinned inputs
 
@@ -166,8 +169,8 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
 * **The model grid** ([`data/osm_model_grid`](data/osm_model_grid)): the output of
   PyPSA-Earth's `download_osm_data` for Zambia, from Geofabrik's `zambia-latest.osm.pbf`
   as downloaded on 3 November 2026 (md5 `fdf6c58165cdd5773622e2cd1c8ba6aa`).
-  `config.voi.yaml` disables `download_osm_data`, and the rule `voi_osm_model_grid`
-  unpacks this extract instead.
+  `config.yaml` disables `download_osm_data`, and the rule
+  `value_of_grid_info_osm_model_grid` unpacks this extract instead.
 * **The OSM snapshots** ([`data/osm_history`](data/osm_history)): from the
   [ohsome API](https://api.ohsome.org) (HeiGIT's full-history OSM database), downloaded
   on 4 November 2026. Only the ways the method uses are kept: power lines and cables with a
@@ -175,10 +178,12 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
   history is fixed, but a later download can still differ slightly, e.g. where data were
   redacted.
 
-  The rule `voi_osm_history` ([`scripts/fetch_osm_history.py`](scripts/fetch_osm_history.py))
-  makes a snapshot for a date that has none. To add a date, add it to `voi: osm_dates` in
-  `config.voi.yaml` (and to `study_dates` to forecast with it). The last of `osm_dates` is
-  the reference ("today"); it should show the same grid as the model grid extract above.
+  The rule `value_of_grid_info_osm_history`
+  ([`scripts/fetch_osm_history.py`](scripts/fetch_osm_history.py)) downloads a snapshot
+  for a date that has none, to `resources/value-of-grid-info/osm_history/`; copy it to
+  `data/osm_history` to pin it. To add a date, add it to `value-of-grid-info: osm_dates` in
+  `config.yaml` (and to `study_dates` to forecast with it). The last of `osm_dates` is the
+  reference ("today"); it should show the same grid as the model grid extract above.
   The shipped snapshots came from the same ohsome data, downloaded in 2-degree tiles with
   geometries clipped at tile borders; the fragments of each way are merged.
 
@@ -188,7 +193,8 @@ Two inputs are shipped instead of downloaded, because a fresh download would dif
 It lists the major lines built or upgraded since 2014. Each row has the line's `route`,
 its voltage today (`kv`), the route's length in the model grid (`length_km`), the date in
 service (`YYYY-MM`), our confidence in that date, the kind of change (`role`), notes and a
-source. Sources are ZESCO's integrated reports (2015–2017, 2022), lender and press reports.
+source. Sources are ZESCO's integrated reports (2015–2017, 2022), lender and press
+reports.
 
 A route names the substations a line runs through, as in `Pensulo > Mpika > Kasama`;
 `;` separates the legs of a branched route. The substations are in
@@ -197,9 +203,10 @@ OSM name (`osm_name`) and position. `build_masks.py` places each substation on t
 `elec.nc` bus of the route's voltage (within 3 km), follows the shortest path at that
 voltage between consecutive substations, and dates every line along it, parallel lines
 included. If a route's length differs from `length_km` by more than 5 % (a wrong path, or a
-substation that ended up on another bus), or a substation has no bus nearby, `voi_masks`
-stops with an error. Routes do not depend on line or bus ids, so they carry over to a newer
-OSM extract as long as the substations and lines are still there.
+substation that ended up on another bus), or a substation has no bus nearby, the rule
+`value_of_grid_info_masks` stops with an error. Routes do not depend on line or bus ids, so
+they carry over to a newer OSM extract as long as the substations and lines are still
+there.
 
 How the dates are used (`build_masks.py`):
 
@@ -222,7 +229,7 @@ both model lines match the single older way.
 
 Rebuilding the model with this configuration reproduces, attribute for attribute, the
 network the published results were computed with. Every solve must end with an optimal
-termination (`voi_lib.solve` raises otherwise; note that linopy reports Gurobi's
+termination (`value_of_grid_info.solve` raises otherwise; note that linopy reports Gurobi's
 *sub-optimal* termination as status `ok`). The solves are barrier runs without crossover,
 so results depend slightly on hardware and thread count: rerunning a developer case on
 another machine moves a site's curtailment by up to about 0.2 percentage points (15 sample

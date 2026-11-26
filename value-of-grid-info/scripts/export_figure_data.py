@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
 Collect the developer runs and write everything the three figures show to
-voi/figure_data/ (small CSV and GeoJSON files, described in voi/README.md).
+value-of-grid-info/figure_data/ (small CSV and GeoJSON files, described in
+value-of-grid-info/README.md).
 Geometries are simplified to 0.005 degrees (~500 m), invisible at figure size.
 """
 
@@ -14,7 +15,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pypsa
-import voi_lib as V
+import value_of_grid_info as lib
 
 SIMPLIFY = 0.005  # degrees
 BREAK_EVEN = np.round(np.arange(0.0, 0.4001, 0.0005), 4)  # break-even curtailment C
@@ -81,7 +82,7 @@ def osm_snapshot_lines(snapshots: dict, zm, v_min_kV: float) -> gpd.GeoDataFrame
     """The OSM lines the model can use (voltage tag >= v_min_kV), per snapshot."""
     frames = []
     for date, path in snapshots.items():
-        w = V.load_snapshot(path, v_min_kV)
+        w = lib.load_snapshot(path, v_min_kV)
         g = gpd.GeoDataFrame(
             {"date": date, "voltage_kV": w.v.values},
             geometry=w.geometry.values,
@@ -115,7 +116,7 @@ def grid_share(masks: dict, km: pd.Series) -> pd.DataFrame:
 
 def model_lines(n_elec: pypsa.Network, masks: dict, study: list) -> gpd.GeoDataFrame:
     """Lines of elec.nc, with whether a data user knew each one at each study date."""
-    L = V.elec_lines(n_elec)
+    L = lib.elec_lines(n_elec)
     lines = gpd.GeoDataFrame(
         {
             "line": L.index,
@@ -161,7 +162,7 @@ if __name__ == "__main__":
     regions.to_file(out["regions"], driver="GeoJSON")
 
     masks = {
-        d: V.read_csv(p, index_col=0, dtype={"Line": str})
+        d: lib.read_csv(p, index_col=0, dtype={"Line": str})
         for d, p in zip(dates, sm.input.masks)
     }
     n_elec = pypsa.Network(sm.input.elec)

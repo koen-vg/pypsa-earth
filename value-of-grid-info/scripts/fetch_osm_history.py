@@ -5,8 +5,9 @@
 Snapshot of the OSM power lines in Zambia's bounding box as they were on a
 past date, from the ohsome API (HeiGIT's full-history OSM database).
 
-The snapshots in voi/data/osm_history are shipped, so this rule only runs for
-a date without a snapshot (one added to `voi: osm_dates`).
+Used only for a date in `value-of-grid-info: osm_dates` without a shipped
+snapshot in value-of-grid-info/data/osm_history; the download goes to
+resources/<run>/osm_history/. To pin it, copy it to the shipped snapshots.
 
 ohsome's full-history endpoint returns every version of a way that was valid
 in a time window, with its validity (@validFrom, @validTo). The query asks
@@ -28,13 +29,13 @@ import urllib.request
 from collections import defaultdict
 
 import pandas as pd
-import voi_lib as V
+import value_of_grid_info as lib
 from shapely import line_merge
 from shapely.geometry import LineString, MultiLineString, shape
 from shapely.ops import unary_union
 
 URL = "https://api.ohsome.org/v1/elementsFullHistory/geometry"
-UA = "pypsa-zambia-voi/1.0 (research)"
+UA = "pypsa-zambia-value-of-grid-info/1.0 (research)"
 FILTER = "type:way and power in (line,cable) and voltage=*"
 TAGS = ("power", "voltage", "circuits", "cables")
 
@@ -73,7 +74,7 @@ def snapshot(features: list[dict], date: str, v_min_kV: float) -> list[dict]:
         p = f["properties"]
         if not (p["@validFrom"] <= t < p["@validTo"]):
             continue
-        if not V.first_number(p.get("voltage")) / 1e3 >= v_min_kV:  # also drops NaN
+        if not lib.first_number(p.get("voltage")) / 1e3 >= v_min_kV:  # also drops NaN
             continue
         g = shape(f["geometry"])
         if isinstance(g, (LineString, MultiLineString)) and not g.is_empty:

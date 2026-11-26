@@ -21,16 +21,16 @@ import json
 import time
 
 import pypsa
-import voi_lib as V
+import value_of_grid_info as lib
 
 
 def system(truth, corridors=None) -> pypsa.Network:
     """The fixed 2030 system, with the grid as known from `corridors` (None: today's grid)."""
-    n = V.fix_capacities(pypsa.Network(truth))
+    n = lib.fix_capacities(pypsa.Network(truth))
     if corridors is None:
         return n
-    known = V.read_csv(corridors, index_col=0, dtype={"corridor": str}).known_share
-    r = V.clustered_pairs(n).map(known).fillna(1.0).clip(0, 1)
+    known = lib.read_csv(corridors, index_col=0, dtype={"corridor": str}).known_share
+    r = lib.clustered_pairs(n).map(known).fillna(1.0).clip(0, 1)
     # existing capacity (s_nom_min) scales with the known share; planned additions are kept
     n.lines["s_nom"] = (n.lines.s_nom - n.lines.s_nom_min * (1 - r)).clip(lower=0.0)
     return n
@@ -50,25 +50,25 @@ def curtailment(
         marginal_cost=n.generators.at[ref, "marginal_cost"],
     )
     n.generators_t.p_max_pu[plant] = n.generators_t.p_max_pu[ref]
-    V.solve(n, solving, threads=threads, log=log)
+    lib.solve(n, solving, threads=threads, log=log)
 
     weight = n.snapshot_weightings.generators
     plant_avail = n.generators_t.p_max_pu[plant] * size  # MW per snapshot
     plant_MWh = float((plant_avail * weight).sum())
-    vre = n.generators[n.generators.carrier.isin(V.VRE)]
+    vre = n.generators[n.generators.carrier.isin(lib.VRE)]
     # wind and solar per bus and snapshot: available and used
     available = (
         (n.generators_t.p_max_pu[vre.index] * vre.p_nom).T.groupby(vre.bus).sum().T
     )
     used = n.generators_t.p[vre.index].T.groupby(vre.bus).sum().T
-    zones = V.congestion_zones(n)
+    zones = lib.congestion_zones(n)
     in_zone = zones[available.columns].eq(zones[node], axis=0)
     zone_avail = (available * in_zone).sum(axis=1)
     rate = 1 - (used * in_zone).sum(axis=1) / zone_avail.where(zone_avail > 0)
     return dict(
         curtailment=float((plant_avail * rate.fillna(0) * weight).sum() / plant_MWh),
         avail_MWh=plant_MWh,
-        shed_MWh=V.shed_MWh(n),
+        shed_MWh=lib.shed_MWh(n),
     )
 
 
